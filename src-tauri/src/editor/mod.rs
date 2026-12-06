@@ -6,6 +6,7 @@
 //! depend on what the tab shows; `data_*` commands are the table grid's.
 
 mod model;
+mod sql;
 mod postgres;
 pub(crate) mod session_postgres;
 
@@ -17,29 +18,58 @@ use session_postgres::HeldSession;
 use tauri::State;
 
 use crate::connections::store::ConnectionStore;
-use crate::explorer::pool_for;
+use crate::db::{Db, db_for};
 use crate::explorer::sessions::SessionManager;
+
+/// A tab's session, of its connection's engine.
+#[derive(Clone)]
+enum EditorSession {
+    Pg(Arc<HeldSession>),
+}
+
+impl EditorSession {
+    fn connection_id(&self) -> &str {
+        match self {
+            EditorSession::Pg(session) => &session.connection_id,
+        }
+    }
+
+    async fn end(&self, commit: bool) -> Result<(), String> {
+        match self {
+            EditorSession::Pg(session) => session.end(commit).await,
+        }
+    }
+
+    async fn cancel(&self, db: &Db) -> Result<(), String> {
+        match (self, db) {
+            (EditorSession::Pg(session), Db::Pg(pool)) => session.cancel(pool).await,
+        }
+    }
+}
 
 /// Each editor tab's session, keyed by tab id.
 #[derive(Default)]
 pub struct EditorSessions {
-    sessions: Mutex<HashMap<String, Arc<HeldSession>>>,
+    sessions: Mutex<HashMap<String, EditorSession>>,
 }
 
 impl EditorSessions {
-    fn get(&self, tab_id: &str, connection_id: &str) -> Arc<HeldSession> {
+    /// The tab's PostgreSQL session, made on first use.
+    fn pg(&self, tab_id: &str, connection_id: &str) -> Arc<HeldSession> {
         let mut sessions = self.sessions.lock().unwrap();
-        sessions
+        let session = sessions
             .entry(tab_id.to_string())
-            .or_insert_with(|| Arc::new(HeldSession::new(connection_id)))
-            .clone()
+            .or_insert_with(|| EditorSession::Pg(Arc::new(HeldSession::new(connection_id))));
+        match session {
+            EditorSession::Pg(session) => session.clone(),
+        }
     }
 
-    fn find(&self, tab_id: &str) -> Option<Arc<HeldSession>> {
+    fn find(&self, tab_id: &str) -> Option<EditorSession> {
         self.sessions.lock().unwrap().get(tab_id).cloned()
     }
 
-    fn remove(&self, tab_id: &str) -> Option<Arc<HeldSession>> {
+    fn remove(&self, tab_id: &str) -> Option<EditorSession> {
         self.sessions.lock().unwrap().remove(tab_id)
     }
 
@@ -49,7 +79,7 @@ impl EditorSessions {
     pub fn close_connection(&self, connection_id: &str) {
         let mut sessions = self.sessions.lock().unwrap();
         sessions.retain(|_, session| {
-            let keep = session.connection_id != connection_id;
+            let keep = session.connection_id() != connection_id;
             if !keep {
                 let session = session.clone();
                 tauri::async_runtime::spawn(async move { session.end(false).await });
@@ -71,8 +101,9 @@ pub async fn session_begin(
     connection_id: String,
     database: String,
 ) -> Result<(), String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    editors.get(&tab_id, &connection_id).begin(&pool).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => editors.pg(&tab_id, &connection_id).begin(&pool).await,
+    }
 }
 
 /// Commits or rolls back the tab's transaction.
@@ -93,8 +124,7 @@ pub async fn session_cancel(
     database: String,
 ) -> Result<(), String> {
     let Some(session) = editors.find(&tab_id) else { return Ok(()) };
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    session.cancel(&pool).await
+    session.cancel(&db_for(&store, &sessions, &connection_id, Some(&database))?).await
 }
 
 /// The tab was closed: rolls back its transaction, if any, and forgets it.
@@ -139,10 +169,13 @@ pub async fn data_fetch_page(
     spec: DataSpec,
     range: PageRange,
 ) -> Result<DataPage, String> {
-    let pool = pool_for(&store, &sessions, &target.connection_id, Some(&target.database))?;
-    let session = editors.get(&tab_id, &target.connection_id);
-    let mut lease = session.lease(&pool).await?;
-    postgres::fetch_page(&mut lease, &target.schema, &target.table, &spec, range.offset, range.limit).await
+    match db_for(&store, &sessions, &target.connection_id, Some(&target.database))? {
+        Db::Pg(pool) => {
+            let session = editors.pg(&tab_id, &target.connection_id);
+            let mut lease = session.lease(&pool).await?;
+            postgres::fetch_page(&mut lease, &target.schema, &target.table, &spec, range.offset, range.limit).await
+        }
+    }
 }
 
 /// How many rows `spec` selects, or null if counting took too long.
@@ -155,10 +188,13 @@ pub async fn data_count(
     target: DataTarget,
     spec: DataSpec,
 ) -> Result<Option<i64>, String> {
-    let pool = pool_for(&store, &sessions, &target.connection_id, Some(&target.database))?;
-    let session = editors.get(&tab_id, &target.connection_id);
-    let mut lease = session.lease(&pool).await?;
-    postgres::count_rows(&mut lease, &target.schema, &target.table, &spec).await
+    match db_for(&store, &sessions, &target.connection_id, Some(&target.database))? {
+        Db::Pg(pool) => {
+            let session = editors.pg(&tab_id, &target.connection_id);
+            let mut lease = session.lease(&pool).await?;
+            postgres::count_rows(&mut lease, &target.schema, &target.table, &spec).await
+        }
+    }
 }
 
 /// Applies the grid's pending edits all or nothing; returns the rows changed.
@@ -171,8 +207,11 @@ pub async fn data_apply(
     target: DataTarget,
     batch: EditBatch,
 ) -> Result<u64, String> {
-    let pool = pool_for(&store, &sessions, &target.connection_id, Some(&target.database))?;
-    let session = editors.get(&tab_id, &target.connection_id);
-    let mut lease = session.lease(&pool).await?;
-    postgres::apply_edits(&mut lease, &target.schema, &target.table, &batch).await
+    match db_for(&store, &sessions, &target.connection_id, Some(&target.database))? {
+        Db::Pg(pool) => {
+            let session = editors.pg(&tab_id, &target.connection_id);
+            let mut lease = session.lease(&pool).await?;
+            postgres::apply_edits(&mut lease, &target.schema, &target.table, &batch).await
+        }
+    }
 }

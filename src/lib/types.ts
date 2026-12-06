@@ -2,9 +2,13 @@
 
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
 
+/** The database engine a connection talks to; `capabilities` in `lib/engines.ts` says what the UI offers for each. */
+export type Engine = "postgres" | "sqlite";
+
 export interface ConnectionConfig {
   /** Empty string for a connection that has not been saved yet. */
   id: string;
+  engine: Engine;
   name: string;
   host: string;
   port: number;
@@ -41,6 +45,7 @@ export const CONNECTION_COLORS = [
 export function newConnection(): ConnectionConfig {
   return {
     id: "",
+    engine: "postgres",
     name: "",
     host: "localhost",
     port: 5432,

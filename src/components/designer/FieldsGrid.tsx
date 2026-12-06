@@ -2,8 +2,8 @@ import { useContext } from "react";
 import type { KeyboardEvent } from "react";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { KeyRound } from "lucide-react";
-import { PG_TYPES } from "../../lib/pgTypes";
 import type { ColumnDesign, Identity } from "../../lib/types";
+import { useCapabilities } from "../../stores/connections";
 import { columnErrors, useTableDesigner } from "../../stores/tableDesigner";
 import type { Designer } from "../../stores/tableDesigner";
 import { DesignerId } from "./context";
@@ -133,6 +133,7 @@ const WIDTHS: Record<string, number> = { name: 220, dataType: 220, length: 80, s
 export function FieldsGrid({ id, designer }: { id: string; designer: Designer }) {
   const { edited, selectedRow } = designer;
   const selectRow = useTableDesigner((s) => s.selectRow);
+  const types = useCapabilities(designer.tab.connectionId).types;
   const table = useTable({ features, columns: COLUMNS, data: edited.columns });
 
   const selected = selectedRow === null ? undefined : edited.columns[selectedRow];
@@ -141,7 +142,7 @@ export function FieldsGrid({ id, designer }: { id: string; designer: Designer })
     <DesignerId.Provider value={id}>
     <div className="flex min-h-0 flex-1 flex-col">
       <datalist id={TYPES_LIST_ID}>
-        {PG_TYPES.map((t) => (
+        {types.map((t) => (
           <option key={t} value={t} />
         ))}
       </datalist>

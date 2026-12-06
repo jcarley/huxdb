@@ -1,4 +1,5 @@
 mod connections;
+mod db;
 mod designer;
 mod diagram;
 mod editor;
@@ -6,6 +7,7 @@ mod explorer;
 mod fsutil;
 mod query;
 mod saved_queries;
+mod sql;
 
 use connections::store::ConnectionStore;
 use diagram::store::DiagramStore;

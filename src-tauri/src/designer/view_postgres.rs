@@ -4,7 +4,8 @@
 use serde::Serialize;
 use sqlx::{Column, Executor, PgPool, Postgres, Row, SqlSafeStr, Statement, Transaction};
 
-use super::postgres::{comment_sql, err, execute_all, qualified, quote_ident};
+use super::postgres::{comment_sql, err, execute_all};
+use crate::sql::{qualified, query_text, quote_ident};
 use super::view::{CheckOption, ViewDesign};
 
 // ---------------------------------------------------------------------------
@@ -212,13 +213,6 @@ async fn read_only(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Stri
     Ok(tx)
 }
 
-/// The definition without a trailing semicolon. Wrapping it in a subquery (or
-/// preparing it) rejects anything but a single query.
-pub(crate) fn query_text(definition: &str) -> &str {
-    let d = definition.trim();
-    d.strip_suffix(';').unwrap_or(d).trim_end()
-}
-
 /// Runs an unsaved definition and returns its first rows. It runs in a
 /// read-only transaction with a 30 s timeout that is always rolled back.
 pub async fn preview_rows(pool: &PgPool, definition: &str) -> Result<QueryResult, String> {
@@ -382,8 +376,7 @@ mod tests {
             port,
             ..crate::connections::model::sample("live")
         };
-        let sessions = crate::explorer::sessions::SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
         let schema = "huxdb_views_test";
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS huxdb_views_test CASCADE;

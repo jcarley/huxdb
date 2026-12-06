@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { PostgreSQL, sql } from "@codemirror/lang-sql";
+import { sql } from "@codemirror/lang-sql";
+import type { SQLDialect } from "@codemirror/lang-sql";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
@@ -8,6 +9,8 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 
 interface SqlEditorProps {
   value: string;
+  /** The connection's dialect (`useSqlDialect`); fixed per mount. */
+  dialect: SQLDialect;
   readOnly?: boolean;
   onChange?: (value: string) => void;
   className?: string;
@@ -23,8 +26,8 @@ const theme = EditorView.theme({
   ".cm-gutters": { backgroundColor: "transparent", borderRight: "1px solid var(--color-base-300)" },
 });
 
-/** CodeMirror 6 with PostgreSQL highlighting. Uncontrolled inside; `value` changes replace the text. */
-export function SqlEditor({ value, readOnly = false, onChange, className = "", extensions = [], onReady }: SqlEditorProps) {
+/** CodeMirror 6 with the connection's SQL highlighting. Uncontrolled inside; `value` changes replace the text. */
+export function SqlEditor({ value, dialect, readOnly = false, onChange, className = "", extensions = [], onReady }: SqlEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -40,7 +43,7 @@ export function SqlEditor({ value, readOnly = false, onChange, className = "", e
           lineNumbers(),
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
-          sql({ dialect: PostgreSQL }),
+          sql({ dialect }),
           syntaxHighlighting(defaultHighlightStyle),
           EditorView.lineWrapping,
           EditorState.readOnly.of(readOnly),

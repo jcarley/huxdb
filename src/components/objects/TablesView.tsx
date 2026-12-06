@@ -1,18 +1,22 @@
+import { useMemo } from "react";
 import { Import, PencilRuler, Plus, Table, Trash2, Upload } from "lucide-react";
 import * as api from "../../lib/api";
+import type { TableColumnKey } from "../../lib/engines";
 import type { TableInfo } from "../../lib/types";
+import { useCapabilities } from "../../stores/connections";
 import { useTabs } from "../../stores/tabs";
 import { ObjectListView, useSchemaList } from "./ObjectListView";
 import type { ObjectColumn } from "./ObjectListView";
 import type { ObjectAction } from "./ObjectToolbar";
 
-const COLUMNS: ObjectColumn<TableInfo>[] = [
-  { header: "Rows", align: "right", className: "tabular-nums", cell: (t) => t.rows?.toLocaleString() ?? "" },
-  { header: "OID", align: "right", className: "tabular-nums", cell: (t) => t.oid },
-  { header: "Owner", cell: (t) => t.owner },
-  { header: "System Table", cell: (t) => (t.systemTable ? "Yes" : "No") },
-  { header: "Comment", className: "max-w-xs truncate", cell: (t) => t.comment, title: (t) => t.comment ?? undefined },
-];
+/** Every column the list can show; the engine's capabilities pick which, and in what order. */
+const COLUMNS: Record<TableColumnKey, ObjectColumn<TableInfo>> = {
+  rows: { header: "Rows", align: "right", className: "tabular-nums", cell: (t) => t.rows?.toLocaleString() ?? "" },
+  oid: { header: "OID", align: "right", className: "tabular-nums", cell: (t) => t.oid },
+  owner: { header: "Owner", cell: (t) => t.owner },
+  systemTable: { header: "System Table", cell: (t) => (t.systemTable ? "Yes" : "No") },
+  comment: { header: "Comment", className: "max-w-xs truncate", cell: (t) => t.comment, title: (t) => t.comment ?? undefined },
+};
 
 /** Toolbar actions; Open opens the data editor, Design and New the table designer, the rest are placeholders. */
 const actions = ({ connectionId, database, schema, selectedName }: TablesViewProps): ObjectAction[] => {
@@ -38,12 +42,14 @@ interface TablesViewProps {
 
 /** A schema's tables list. */
 export function TablesView(props: TablesViewProps) {
+  const keys = useCapabilities(props.connectionId).tableColumns;
+  const columns = useMemo(() => keys.map((key) => COLUMNS[key]), [keys]);
   return (
     <ObjectListView
       {...useSchemaList(props, "tables", api.listTables)}
       selectedName={props.selectedName}
       icon={Table}
-      columns={COLUMNS}
+      columns={columns}
       actions={actions(props)}
       onOpen={(table) => useTabs.getState().openDataEditor(props, table.name)}
       emptyText="No tables"

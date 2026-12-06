@@ -7,6 +7,8 @@
 
 use std::ops::Range;
 
+use crate::sql::Dialect;
+
 /// What a statement does to the transaction state (see [`next_state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TxEffect {
@@ -217,7 +219,13 @@ fn skip_dollar_quote(b: &[u8], i: usize, tag: &[u8]) -> usize {
 }
 
 /// The statements in `sql`. Text with only comments and whitespace has none.
-pub fn split(sql: &str) -> Vec<Statement> {
+pub fn split(sql: &str, dialect: Dialect) -> Vec<Statement> {
+    match dialect {
+        Dialect::Postgres => split_postgres(sql),
+    }
+}
+
+fn split_postgres(sql: &str) -> Vec<Statement> {
     let b = sql.as_bytes();
     let mut out = Vec::new();
     let mut current = Current::default();
@@ -300,18 +308,18 @@ pub enum Scope {
 }
 
 /// The statements `scope` covers, with ranges into `sql`.
-pub fn select(sql: &str, scope: Scope) -> Vec<Statement> {
+pub fn select(sql: &str, scope: Scope, dialect: Dialect) -> Vec<Statement> {
     match scope {
-        Scope::All => split(sql),
+        Scope::All => split(sql, dialect),
         Scope::Selection { from, to } => {
-            let mut statements = split(&sql[from..to]);
+            let mut statements = split(&sql[from..to], dialect);
             for statement in &mut statements {
                 statement.range = statement.range.start + from..statement.range.end + from;
             }
             statements
         }
         Scope::Cursor { pos } => {
-            let mut statements = split(sql);
+            let mut statements = split(sql, dialect);
             let at = statements.iter().rposition(|s| s.range.start <= pos).unwrap_or(0);
             if statements.is_empty() { statements } else { vec![statements.swap_remove(at)] }
         }
@@ -415,7 +423,7 @@ mod tests {
     use super::*;
 
     fn texts(sql: &str) -> Vec<&str> {
-        split(sql).into_iter().map(|s| &sql[s.range]).collect()
+        split(sql, Dialect::Postgres).into_iter().map(|s| &sql[s.range]).collect()
     }
 
     #[test]
@@ -505,7 +513,7 @@ mod tests {
     }
 
     fn tx(sql: &str) -> TxEffect {
-        split(sql)[0].info.tx
+        split(sql, Dialect::Postgres)[0].info.tx
     }
 
     #[test]
@@ -531,7 +539,7 @@ mod tests {
     }
 
     fn info(sql: &str) -> Info {
-        split(sql)[0].info
+        split(sql, Dialect::Postgres)[0].info
     }
 
     #[test]
@@ -572,7 +580,7 @@ mod tests {
     }
 
     fn ranges(sql: &str, scope: Scope) -> Vec<&str> {
-        select(sql, scope).into_iter().map(|s| &sql[s.range]).collect()
+        select(sql, scope, Dialect::Postgres).into_iter().map(|s| &sql[s.range]).collect()
     }
 
     #[test]

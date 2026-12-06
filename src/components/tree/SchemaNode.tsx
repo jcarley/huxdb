@@ -1,6 +1,7 @@
 import { Eye, FolderTree, Layers, Network, PencilRuler, Plus, RefreshCw, SquareFunction, Table } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { SchemaObjects } from "../../lib/types";
+import { useCapabilities } from "../../stores/connections";
 import { useDiagrams } from "../../stores/diagram";
 import { useExplorer } from "../../stores/explorer";
 import type { ObjectGroup } from "../../stores/explorer";
@@ -10,12 +11,13 @@ import { useContextMenu } from "./ContextMenu";
 import { TreeNode } from "./TreeNode";
 import { useTreeNode } from "./useTreeNode";
 
-const GROUPS: { group: ObjectGroup; label: string; icon: LucideIcon }[] = [
-  { group: "tables", label: "Tables", icon: Table },
-  { group: "views", label: "Views", icon: Eye },
-  { group: "materializedViews", label: "Materialized Views", icon: Layers },
-  { group: "functions", label: "Functions", icon: SquareFunction },
-];
+/** How each group shows; which groups a schema has, and their order, come from the engine's capabilities. */
+const GROUPS: Record<ObjectGroup, { label: string; icon: LucideIcon }> = {
+  tables: { label: "Tables", icon: Table },
+  views: { label: "Views", icon: Eye },
+  materializedViews: { label: "Materialized Views", icon: Layers },
+  functions: { label: "Functions", icon: SquareFunction },
+};
 
 /** Display names for a group's objects; functions include argument types to tell overloads apart. */
 function objectNames(objects: SchemaObjects, group: ObjectGroup): string[] {
@@ -34,6 +36,7 @@ export function SchemaNode({ connectionId, database, schema }: SchemaProps) {
   const node = useTreeNode({ kind: "schema", connectionId, database, schema });
   const objects = useExplorer((s) => s.objects[node.key]);
   const openMenu = useContextMenu((s) => s.open);
+  const groups = useCapabilities(connectionId).treeGroups;
 
   return (
     <TreeNode
@@ -58,13 +61,13 @@ export function SchemaNode({ connectionId, database, schema }: SchemaProps) {
       onRetry={node.refresh}
     >
       {objects &&
-        GROUPS.map(({ group, label, icon }) => (
+        groups.map((group) => (
           <GroupNode
             key={group}
             parent={{ connectionId, database, schema }}
             group={group}
-            label={label}
-            icon={icon}
+            label={GROUPS[group].label}
+            icon={GROUPS[group].icon}
             names={objectNames(objects, group)}
           />
         ))}

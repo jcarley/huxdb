@@ -18,7 +18,7 @@ use tracing::instrument::WithSubscriber;
 use super::model::{QueryError, QueryEvent, ResultSet, StatementOutcome, TextRange};
 use super::scanner::{self, Info, Offsets, Outcome, Scope, TxState};
 use crate::connections::postgres::CONNECT_TIMEOUT;
-use crate::designer::quote_ident;
+use crate::sql::{Dialect, quote_ident};
 use crate::editor::session_postgres::CANCELLED;
 
 /// The most rows a statement keeps. A judgment call, as is the byte limit,
@@ -152,7 +152,7 @@ impl QuerySession {
     /// Runs what `request` selects, reporting through `emit`. An `Err` means
     /// nothing ran and no events were sent; otherwise `RunDone` comes last.
     pub async fn run(&self, request: RunRequest<'_>, emit: impl Fn(QueryEvent)) -> Result<(), String> {
-        let statements = scanner::select(request.sql, request.scope);
+        let statements = scanner::select(request.sql, request.scope, Dialect::Postgres);
         if statements.is_empty() {
             return Err("There's no SQL to run here.".into());
         }

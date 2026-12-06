@@ -10,30 +10,69 @@ use std::sync::{Arc, Mutex};
 
 use model::{QueryEvent, QueryTarget, RunScope, TextRange};
 use scanner::{Offsets, Scope};
-use session_postgres::{QuerySession, RunRequest};
+use session_postgres::RunRequest;
 use tauri::State;
 use tauri::ipc::Channel;
 
-use crate::connections::postgres::connect_options;
 use crate::connections::store::ConnectionStore;
+use crate::db::{self, ConnectOptions};
+use crate::sql::Dialect;
+
+/// A tab's session, of its connection's engine.
+#[derive(Clone)]
+enum QuerySession {
+    Pg(Arc<session_postgres::QuerySession>),
+}
+
+impl QuerySession {
+    fn connection_id(&self) -> &str {
+        match self {
+            QuerySession::Pg(session) => &session.connection_id,
+        }
+    }
+
+    async fn cancel(&self, run_id: u64) -> Result<(), String> {
+        match self {
+            QuerySession::Pg(session) => session.cancel(run_id).await,
+        }
+    }
+
+    async fn end(&self, commit: bool) -> Result<(), String> {
+        match self {
+            QuerySession::Pg(session) => session.end(commit).await,
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            QuerySession::Pg(session) => session.close().await,
+        }
+    }
+}
 
 /// Each query tab's session, keyed by tab id.
 #[derive(Default)]
 pub struct QuerySessions {
-    sessions: Mutex<HashMap<String, Arc<QuerySession>>>,
+    sessions: Mutex<HashMap<String, QuerySession>>,
 }
 
 impl QuerySessions {
-    fn get(&self, tab_id: &str, connection_id: &str) -> Arc<QuerySession> {
+    /// The tab's PostgreSQL session, made on first use.
+    fn pg(&self, tab_id: &str, connection_id: &str) -> Arc<session_postgres::QuerySession> {
         let mut sessions = self.sessions.lock().unwrap();
-        sessions.entry(tab_id.to_string()).or_insert_with(|| Arc::new(QuerySession::new(connection_id))).clone()
+        let session = sessions
+            .entry(tab_id.to_string())
+            .or_insert_with(|| QuerySession::Pg(Arc::new(session_postgres::QuerySession::new(connection_id))));
+        match session {
+            QuerySession::Pg(session) => session.clone(),
+        }
     }
 
-    fn find(&self, tab_id: &str) -> Option<Arc<QuerySession>> {
+    fn find(&self, tab_id: &str) -> Option<QuerySession> {
         self.sessions.lock().unwrap().get(tab_id).cloned()
     }
 
-    fn remove(&self, tab_id: &str) -> Option<Arc<QuerySession>> {
+    fn remove(&self, tab_id: &str) -> Option<QuerySession> {
         self.sessions.lock().unwrap().remove(tab_id)
     }
 
@@ -43,7 +82,7 @@ impl QuerySessions {
     pub fn close_connection(&self, connection_id: &str) {
         let mut sessions = self.sessions.lock().unwrap();
         sessions.retain(|_, session| {
-            let keep = session.connection_id != connection_id;
+            let keep = session.connection_id() != connection_id;
             if !keep {
                 let session = session.clone();
                 tauri::async_runtime::spawn(async move { session.close().await });
@@ -67,10 +106,11 @@ fn byte_scope(sql: &str, scope: RunScope) -> Scope {
 }
 
 /// The statements in `sql`, for highlighting the one under the cursor.
+// Phase 3 of SQLite support takes the dialect from the tab's connection.
 #[tauri::command]
 pub fn query_split(sql: String) -> Vec<TextRange> {
     let offsets = Offsets::new(&sql);
-    scanner::split(&sql)
+    scanner::split(&sql, Dialect::Postgres)
         .into_iter()
         .map(|s| TextRange { from: offsets.to_utf16(s.range.start), to: offsets.to_utf16(s.range.end) })
         .collect()
@@ -92,22 +132,24 @@ pub async fn query_run(
     on_event: Channel<QueryEvent>,
 ) -> Result<(), String> {
     let config = store.get(&target.connection_id).ok_or("That connection no longer exists.")?;
-    let session = queries.get(&tab_id, &target.connection_id);
-    let request = RunRequest {
-        run_id,
-        options: connect_options(&config, &target.database),
-        database: &target.database,
-        schema: &target.schema,
-        sql: &sql,
-        scope: byte_scope(&sql, scope),
-        continue_on_error,
+    // Fails only if the webview went away.
+    let send = |event| {
+        let _ = on_event.send(event);
     };
-    session
-        .run(request, |event| {
-            // Fails only if the webview went away.
-            let _ = on_event.send(event);
-        })
-        .await
+    match db::connect_options(&config, &target.database)? {
+        ConnectOptions::Pg(options) => {
+            let request = RunRequest {
+                run_id,
+                options,
+                database: &target.database,
+                schema: &target.schema,
+                sql: &sql,
+                scope: byte_scope(&sql, scope),
+                continue_on_error,
+            };
+            queries.pg(&tab_id, &target.connection_id).run(request, send).await
+        }
+    }
 }
 
 /// Stop: cancels the Run `run_id`, if it's still going.

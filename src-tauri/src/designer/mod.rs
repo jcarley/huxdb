@@ -7,16 +7,13 @@ mod postgres;
 mod view;
 mod view_postgres;
 
-pub(crate) use postgres::{qualified, quote_ident};
-pub(crate) use view_postgres::query_text;
-
 use model::TableDesign;
 use view::ViewDesign;
 use view_postgres::QueryResult;
 use tauri::State;
 
 use crate::connections::store::ConnectionStore;
-use crate::explorer::pool_for;
+use crate::db::{Db, db_for};
 use crate::explorer::sessions::SessionManager;
 
 #[tauri::command]
@@ -28,8 +25,9 @@ pub async fn load_table_design(
     schema: String,
     table: String,
 ) -> Result<TableDesign, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::load_table_design(&pool, &schema, &table).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::load_table_design(&pool, &schema, &table).await,
+    }
 }
 
 /// Column names of a table, for a foreign key's referenced fields.
@@ -42,8 +40,9 @@ pub async fn list_table_columns(
     schema: String,
     table: String,
 ) -> Result<Vec<String>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::list_columns(&pool, &schema, &table).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::list_columns(&pool, &schema, &table).await,
+    }
 }
 
 /// Roles, for the Owner option.
@@ -54,8 +53,9 @@ pub async fn list_roles(
     connection_id: String,
     database: String,
 ) -> Result<Vec<String>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::list_roles(&pool).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::list_roles(&pool).await,
+    }
 }
 
 /// Tablespaces, for the Tablespace option.
@@ -66,8 +66,9 @@ pub async fn list_tablespaces(
     connection_id: String,
     database: String,
 ) -> Result<Vec<String>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::list_tablespaces(&pool).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::list_tablespaces(&pool).await,
+    }
 }
 
 /// Functions a trigger can call (they return `trigger`).
@@ -78,8 +79,9 @@ pub async fn list_trigger_functions(
     connection_id: String,
     database: String,
 ) -> Result<Vec<model::QualifiedName>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::list_trigger_functions(&pool).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::list_trigger_functions(&pool).await,
+    }
 }
 
 /// Normalizes and validates both designs; the original is only normalized,
@@ -108,8 +110,9 @@ pub async fn save_table_design(
     edited: TableDesign,
 ) -> Result<TableDesign, String> {
     let (original, edited) = prepare(original, edited)?;
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::save_table_design(&pool, original.as_ref(), &edited).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::save_table_design(&pool, original.as_ref(), &edited).await,
+    }
 }
 
 // View designer ----------------------------------------------------------------
@@ -123,8 +126,9 @@ pub async fn load_view_design(
     schema: String,
     view: String,
 ) -> Result<ViewDesign, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    view_postgres::load_view_design(&pool, &schema, &view).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => view_postgres::load_view_design(&pool, &schema, &view).await,
+    }
 }
 
 fn prepare_view(original: Option<ViewDesign>, edited: ViewDesign) -> Result<(Option<ViewDesign>, ViewDesign), String> {
@@ -154,8 +158,9 @@ pub async fn save_view_design(
     recreate: bool,
 ) -> Result<ViewDesign, String> {
     let (original, edited) = prepare_view(original, edited)?;
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    view_postgres::save_view_design(&pool, original.as_ref(), &edited, recreate).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => view_postgres::save_view_design(&pool, original.as_ref(), &edited, recreate).await,
+    }
 }
 
 /// Runs an unsaved view definition read-only and returns its first rows.
@@ -167,8 +172,9 @@ pub async fn preview_view_rows(
     database: String,
     definition: String,
 ) -> Result<QueryResult, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    view_postgres::preview_rows(&pool, &definition).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => view_postgres::preview_rows(&pool, &definition).await,
+    }
 }
 
 /// EXPLAIN (without ANALYZE) of an unsaved view definition.
@@ -180,6 +186,7 @@ pub async fn explain_view(
     database: String,
     definition: String,
 ) -> Result<Vec<String>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    view_postgres::explain(&pool, &definition).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => view_postgres::explain(&pool, &definition).await,
+    }
 }

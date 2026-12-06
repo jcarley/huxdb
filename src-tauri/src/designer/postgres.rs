@@ -3,6 +3,8 @@
 
 use sqlx::PgPool;
 
+use crate::sql::{qualified, quote_ident};
+
 use super::model::{
     CheckDesign, ColumnDesign, ExcludeDesign, ExcludeElement, ForeignKeyAction, ForeignKeyDesign, Identity,
     IndexColumn, IndexDesign, PartitionStrategy, QualifiedName, TableDesign, TableOptions, TriggerDesign,
@@ -684,17 +686,8 @@ pub async fn save_table_design(
 // DDL generation
 // ---------------------------------------------------------------------------
 
-/// Quotes an identifier, always, so case and special characters survive.
-pub fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
 pub(super) fn quote_literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
-}
-
-pub fn qualified(schema: &str, name: &str) -> String {
-    format!("{}.{}", quote_ident(schema), quote_ident(name))
 }
 
 /// The full type: `numeric(10,2)`, `character varying(50)[]`,
@@ -1568,8 +1561,7 @@ mod tests {
             port,
             ..crate::connections::model::sample("live")
         };
-        let sessions = crate::explorer::sessions::SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS huxdb_designer_test CASCADE;
              CREATE SCHEMA huxdb_designer_test;",
@@ -1860,8 +1852,7 @@ mod tests {
             port,
             ..crate::connections::model::sample("live")
         };
-        let sessions = crate::explorer::sessions::SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
         let schema = "huxdb_constraints_test";
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS huxdb_constraints_test CASCADE;
@@ -2225,8 +2216,7 @@ mod tests {
             port,
             ..crate::connections::model::sample("live")
         };
-        let sessions = crate::explorer::sessions::SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
         let schema = "huxdb_triggers_test";
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS huxdb_triggers_test CASCADE;
@@ -2530,8 +2520,7 @@ mod tests {
             port,
             ..crate::connections::model::sample("live")
         };
-        let sessions = crate::explorer::sessions::SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
         let schema = "huxdb_rules_test";
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS huxdb_rules_test CASCADE;

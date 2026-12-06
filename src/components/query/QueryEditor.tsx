@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { closeCompletion } from "@codemirror/autocomplete";
 import { indentWithTab } from "@codemirror/commands";
+import type { SQLDialect } from "@codemirror/lang-sql";
 import { Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { CirclePlay, FileInput, FileOutput, OctagonX, Play, RefreshCw, Save, SaveAll, Settings2, X } from "lucide-react";
@@ -13,6 +14,7 @@ import { useQueryPrefs } from "../../stores/queryPrefs";
 import { useSavedQueries } from "../../stores/savedQueries";
 import { useTabs } from "../../stores/tabs";
 import { SqlEditor } from "../SqlEditor";
+import { useSqlDialect } from "../sqlDialect";
 import { ToolButton } from "../ToolButton";
 import { completionCompartment, completionExtension } from "./completion";
 import { QueryResults } from "./QueryResults";
@@ -21,11 +23,11 @@ import { currentScope, statementHighlight } from "./statementHighlight";
 const MIN_PANEL = 80;
 
 /** Editor extensions for one tab: the highlight, completion, Tab to indent, Cmd+Return to run and Cmd+S to save. */
-function queryExtensions(id: string) {
+function queryExtensions(id: string, dialect: SQLDialect) {
   const { run } = useQueryEditor.getState();
   return [
     statementHighlight,
-    completionCompartment.of(completionExtension(useQueryPrefs.getState())),
+    completionCompartment.of(completionExtension({ ...useQueryPrefs.getState(), dialect })),
     keymap.of([indentWithTab]),
     // Ahead of the default keymap, where Mod-Enter inserts a line.
     Prec.highest(
@@ -223,10 +225,11 @@ function Banner({ id, editor }: { id: string; editor: Editor }) {
 export function QueryEditor({ id }: { id: string }) {
   const editor = useQueryEditor((s) => s.editors[id]);
   const setSql = useQueryEditor((s) => s.setSql);
-  const [extensions] = useState(() => queryExtensions(id));
+  const connectionId = editor?.tab.connectionId ?? "";
+  const dialect = useSqlDialect(connectionId);
+  const [extensions] = useState(() => queryExtensions(id, dialect));
   const completion = useQueryPrefs((s) => s.completion);
   const upperCaseKeywords = useQueryPrefs((s) => s.upperCaseKeywords);
-  const connectionId = editor?.tab.connectionId ?? "";
   const database = editor?.tab.database ?? "";
   const schema = editor?.tab.schema ?? "";
   const catalog = useCompletionCatalog((s) => s.entries[catalogKey(connectionId, database)]?.catalog);
@@ -239,8 +242,8 @@ export function QueryEditor({ id }: { id: string }) {
   }, [completion, connectionId, database]);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: completionCompartment.reconfigure(completionExtension({ completion, upperCaseKeywords, catalog, schema })) });
-  }, [completion, upperCaseKeywords, catalog, schema]);
+    view.current?.dispatch({ effects: completionCompartment.reconfigure(completionExtension({ dialect, completion, upperCaseKeywords, catalog, schema })) });
+  }, [dialect, completion, upperCaseKeywords, catalog, schema]);
 
   const startResize = (e: ReactMouseEvent) => {
     e.preventDefault();
@@ -273,7 +276,7 @@ export function QueryEditor({ id }: { id: string }) {
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Toolbar id={id} editor={editor} view={() => view.current} />
       <div ref={container} className="flex min-h-0 flex-1 flex-col">
-        <SqlEditor value={editor.sql} onChange={(sql) => setSql(id, sql)} className="min-h-0 flex-1" extensions={extensions} onReady={(v) => (view.current = v)} />
+        <SqlEditor value={editor.sql} dialect={dialect} onChange={(sql) => setSql(id, sql)} className="min-h-0 flex-1" extensions={extensions} onReady={(v) => (view.current = v)} />
         <div className="h-1.5 shrink-0 cursor-row-resize border-y border-base-300 bg-base-200 hover:bg-primary/30" onMouseDown={startResize} role="separator" aria-orientation="horizontal" />
         <div className="flex shrink-0 flex-col" style={{ height: panelHeight }}>
           <Banner id={id} editor={editor} />

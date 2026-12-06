@@ -2,12 +2,18 @@
 
 use std::time::Duration;
 
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::Connection;
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgSslMode};
 
 use super::model::{ConnectionConfig, SslMode};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Each data editor tab with an open transaction keeps one connection, and
+/// Stop needs a spare to send its cancel request, so leave room beyond the
+/// tree's and designers' short queries.
+const MAX_CONNECTIONS: u32 = 8;
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Database to connect to when the user hasn't set an Initial Database. Like Navicat,
 /// use `postgres` rather than libpq's default of a database named after the user,
@@ -36,6 +42,16 @@ pub(crate) fn connect_options(config: &ConnectionConfig, database: &str) -> PgCo
         .ssl_mode(ssl_mode)
         .application_name("huxdb")
         .database(database)
+}
+
+/// A lazy pool for `database`, so bad credentials surface on the first query.
+/// Must be called inside a Tokio runtime.
+pub(crate) fn pool(config: &ConnectionConfig, database: &str) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(MAX_CONNECTIONS)
+        .acquire_timeout(CONNECT_TIMEOUT)
+        .idle_timeout(IDLE_TIMEOUT)
+        .connect_lazy_with(connect_options(config, database))
 }
 
 /// Opens a connection, asks the server for its version, and closes it again.

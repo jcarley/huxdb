@@ -6,23 +6,27 @@ import { useRoles } from "../../lib/catalog";
 import type { CheckOption } from "../../lib/types";
 import { useViewDesigner } from "../../stores/viewDesigner";
 import type { ResultPanel, ViewDesigner as Designer } from "../../stores/viewDesigner";
+import { useCapabilities } from "../../stores/connections";
+import type { ViewDesignerSection } from "../../lib/engines";
 import { SqlEditor } from "../SqlEditor";
+import { useSqlDialect } from "../sqlDialect";
 import { NameDialog } from "./NameDialog";
 import { ToolButton } from "../ToolButton";
 
-type SubTab = "definition" | "advanced" | "comment" | "sql";
+type SubTab = ViewDesignerSection;
 
-const SUB_TABS: { tab: SubTab; label: string }[] = [
-  { tab: "definition", label: "Definition" },
-  { tab: "advanced", label: "Advanced" },
-  { tab: "comment", label: "Comment" },
-  { tab: "sql", label: "SQL Preview" },
-];
+const SUB_TAB_LABELS: Record<SubTab, string> = {
+  definition: "Definition",
+  advanced: "Advanced",
+  comment: "Comment",
+  sql: "SQL Preview",
+};
 
 /** Navicat-style view designer for one tab: create a view, or edit an existing one. */
 export function ViewDesigner({ id }: { id: string }) {
   const designer = useViewDesigner((s) => s.designers[id]);
   const [subTab, setSubTab] = useState<SubTab>("definition");
+  const sections = useCapabilities(designer?.tab.connectionId ?? "").viewDesignerSections;
   if (!designer) return null;
   const store = useViewDesigner.getState();
 
@@ -61,9 +65,9 @@ export function ViewDesigner({ id }: { id: string }) {
       </div>
 
       <div role="tablist" className="tabs tabs-border tabs-sm border-b border-base-300 px-2">
-        {SUB_TABS.map(({ tab, label }) => (
+        {sections.map((tab) => (
           <button key={tab} type="button" role="tab" className={`tab ${subTab === tab ? "tab-active" : ""}`} onClick={() => setSubTab(tab)}>
-            {label}
+            {SUB_TAB_LABELS[tab]}
           </button>
         ))}
       </div>
@@ -124,6 +128,7 @@ const MIN_PANEL = 80;
 function DefinitionTab({ id, designer }: { id: string; designer: Designer }) {
   const update = useViewDesigner((s) => s.update);
   const closeResult = useViewDesigner((s) => s.closeResult);
+  const dialect = useSqlDialect(designer.tab.connectionId);
   const [panelHeight, setPanelHeight] = useState(240);
   const container = useRef<HTMLDivElement>(null);
 
@@ -142,7 +147,7 @@ function DefinitionTab({ id, designer }: { id: string; designer: Designer }) {
 
   return (
     <div ref={container} className="flex min-h-0 flex-1 flex-col">
-      <SqlEditor value={designer.edited.definition} onChange={(definition) => update(id, { definition })} className="min-h-0 flex-1" />
+      <SqlEditor value={designer.edited.definition} dialect={dialect} onChange={(definition) => update(id, { definition })} className="min-h-0 flex-1" />
       {designer.result && (
         <>
           <div className="h-1.5 shrink-0 cursor-row-resize border-y border-base-300 bg-base-200 hover:bg-primary/30" onMouseDown={startResize} role="separator" aria-orientation="horizontal" />
@@ -282,6 +287,7 @@ function AdvancedTab({ id, designer }: { id: string; designer: Designer }) {
 /** The statements Save would run, regenerated whenever this tab is shown. */
 function ViewSqlPreview({ designer }: { designer: Designer }) {
   const { original, edited } = designer;
+  const dialect = useSqlDialect(designer.tab.connectionId);
   const [text, setText] = useState("");
 
   useEffect(() => {
@@ -297,5 +303,5 @@ function ViewSqlPreview({ designer }: { designer: Designer }) {
     };
   }, [original, edited]);
 
-  return <SqlEditor value={text} readOnly className="flex-1" />;
+  return <SqlEditor value={text} dialect={dialect} readOnly className="flex-1" />;
 }

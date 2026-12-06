@@ -12,7 +12,17 @@ pub enum SslMode {
     VerifyFull,
 }
 
-/// A saved PostgreSQL connection profile.
+/// The database engine a connection profile is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Engine {
+    /// Profiles saved before engines existed are PostgreSQL ones.
+    #[default]
+    Postgres,
+    Sqlite,
+}
+
+/// A saved connection profile.
 ///
 /// Serialized with camelCase keys so the same shape is used on disk and over the
 /// Tauri IPC boundary.
@@ -23,6 +33,8 @@ pub struct ConnectionConfig {
     #[serde(default)]
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub engine: Engine,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -77,6 +89,7 @@ pub(crate) fn sample(name: &str) -> ConnectionConfig {
     ConnectionConfig {
         id: String::new(),
         name: name.into(),
+        engine: Engine::Postgres,
         host: "localhost".into(),
         port: 5432,
         username: "postgres".into(),
@@ -109,6 +122,16 @@ mod tests {
         assert!(ConnectionConfig { host: "".into(), ..sample("a") }.validate().is_err());
         assert!(ConnectionConfig { port: 0, ..sample("a") }.validate().is_err());
         assert!(ConnectionConfig { username: "".into(), ..sample("a") }.validate().is_err());
+    }
+
+    #[test]
+    fn profiles_without_an_engine_are_postgres() {
+        let old = r#"{"id":"a","name":"old","host":"h","port":5432,"username":"u"}"#;
+        let config: ConnectionConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(config.engine, Engine::Postgres);
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["engine"], "postgres");
+        assert_eq!(serde_json::to_string(&Engine::Sqlite).unwrap(), "\"sqlite\"");
     }
 
     #[test]

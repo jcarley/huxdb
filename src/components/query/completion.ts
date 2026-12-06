@@ -1,6 +1,7 @@
 import { acceptCompletion, autocompletion, insertCompletionText, pickedCompletion } from "@codemirror/autocomplete";
 import type { Completion, CompletionSource } from "@codemirror/autocomplete";
-import { PostgreSQL, keywordCompletionSource } from "@codemirror/lang-sql";
+import { keywordCompletionSource } from "@codemirror/lang-sql";
+import type { SQLDialect } from "@codemirror/lang-sql";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Compartment, Prec } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
@@ -16,6 +17,8 @@ import type { CursorContext, NameAtCursor, Scope } from "./sqlScope";
 export const completionCompartment = new Compartment();
 
 interface CompletionSettings {
+  /** The connection's dialect, for its keywords and types. */
+  dialect: SQLDialect;
   completion: boolean;
   upperCaseKeywords: boolean;
   catalog?: CompletionCatalog | null;
@@ -25,8 +28,8 @@ interface CompletionSettings {
 
 /** Keywords and types. `lang-sql` already skips strings, comments and quoted
  * identifiers, and `u.|`, but not `u.sel|`, where a keyword can't be meant. */
-export function keywordSource(upperCase: boolean): CompletionSource {
-  const keywords = keywordCompletionSource(PostgreSQL, upperCase);
+export function keywordSource(dialect: SQLDialect, upperCase: boolean): CompletionSource {
+  const keywords = keywordCompletionSource(dialect, upperCase);
   return (context) => {
     const word = context.matchBefore(/[\p{L}\p{N}_$]*/u);
     if (word && context.state.sliceDoc(word.from - 1, word.from) === ".") return null;
@@ -193,9 +196,9 @@ const icons = EditorView.baseTheme({
 });
 
 /** The completion list and its keys, or nothing when it's turned off. */
-export function completionExtension({ completion, upperCaseKeywords, catalog, schema }: CompletionSettings): Extension {
+export function completionExtension({ dialect, completion, upperCaseKeywords, catalog, schema }: CompletionSettings): Extension {
   if (!completion) return [];
-  const sources = [keywordSource(upperCaseKeywords)];
+  const sources = [keywordSource(dialect, upperCaseKeywords)];
   const index = catalog ? buildIndex(catalog, schema) : null;
   if (index) sources.push(catalogSource(index));
   return [

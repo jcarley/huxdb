@@ -19,7 +19,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 
 use crate::connections::store::ConnectionStore;
-use crate::explorer::pool_for;
+use crate::db::{Db, db_for};
 use crate::explorer::sessions::SessionManager;
 
 /// The tables a diagram of this database can hold, for the picker.
@@ -30,8 +30,9 @@ pub async fn diagram_candidates(
     connection_id: String,
     database: String,
 ) -> Result<Vec<DiagramCandidate>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::list_candidates(&pool).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::list_candidates(&pool).await,
+    }
 }
 
 /// The chosen tables and the foreign keys between them.
@@ -43,8 +44,9 @@ pub async fn diagram_structure(
     database: String,
     oids: Vec<i64>,
 ) -> Result<DiagramStructure, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::load_structure(&pool, &oids).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::load_structure(&pool, &oids).await,
+    }
 }
 
 /// Tables one foreign key away from these, for Add Related Tables.
@@ -56,8 +58,9 @@ pub async fn diagram_related(
     database: String,
     oids: Vec<i64>,
 ) -> Result<Vec<i64>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::related_tables(&pool, &oids).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::related_tables(&pool, &oids).await,
+    }
 }
 
 /// Which table columns a view's output columns come from, on demand because it prepares the
@@ -70,8 +73,9 @@ pub async fn diagram_view_sources(
     database: String,
     oid: i64,
 ) -> Result<Vec<ViewColumnSource>, String> {
-    let pool = pool_for(&store, &sessions, &connection_id, Some(&database))?;
-    postgres::view_sources(&pool, oid).await
+    match db_for(&store, &sessions, &connection_id, Some(&database))? {
+        Db::Pg(pool) => postgres::view_sources(&pool, oid).await,
+    }
 }
 
 #[tauri::command]

@@ -5,7 +5,7 @@ pub mod model;
 pub(crate) mod postgres;
 pub mod store;
 
-use model::ConnectionConfig;
+use model::{ConnectionConfig, Engine};
 use store::ConnectionStore;
 use tauri::State;
 
@@ -70,5 +70,8 @@ pub fn delete_connection(
 pub async fn test_connection(config: ConnectionConfig) -> Result<String, String> {
     let config = config.normalized();
     config.validate()?;
-    postgres::test_connection(&config).await
+    match config.engine {
+        Engine::Postgres => postgres::test_connection(&config).await,
+        engine @ Engine::Sqlite => Err(crate::db::unsupported(engine)),
+    }
 }

@@ -353,7 +353,7 @@ pub async fn view_sources(pool: &PgPool, oid: i64) -> Result<Vec<ViewColumnSourc
         let definition: Option<String> = sqlx::query_scalar("SELECT pg_get_viewdef($1::oid)").bind(Oid(oid as u32)).fetch_one(&mut *tx).await.map_err(err)?;
         let definition = definition.ok_or("Not a view.")?;
         // The newline keeps a trailing `-- comment` from reaching anything after it.
-        let text = sqlx::AssertSqlSafe(format!("{}\n", crate::designer::query_text(&definition))).into_sql_str();
+        let text = sqlx::AssertSqlSafe(format!("{}\n", crate::sql::query_text(&definition))).into_sql_str();
         let statement = (&mut *tx).prepare(text).await.map_err(err)?;
         let columns: Vec<(String, Option<(u32, i16)>)> = statement
             .columns()
@@ -529,7 +529,6 @@ mod tests {
 
     use super::*;
     use crate::connections::model::{ConnectionConfig, sample};
-    use crate::explorer::sessions::SessionManager;
 
     #[test]
     fn marks_primary_keys_and_keeps_column_order() {
@@ -579,7 +578,7 @@ mod tests {
     fn live_pool() -> sqlx::PgPool {
         let port: u16 = std::env::var("HUXDB_TEST_PG_PORT").unwrap().parse().unwrap();
         let config = ConnectionConfig { id: "live".into(), port, ..sample("live") };
-        SessionManager::default().pool(&config, "postgres")
+        crate::connections::postgres::pool(&config, "postgres")
     }
 
     #[tokio::test]
@@ -897,7 +896,7 @@ mod tests {
         .unwrap();
         let port: u16 = std::env::var("HUXDB_TEST_PG_PORT").unwrap().parse().unwrap();
         let limited = ConnectionConfig { id: "limited".into(), port, username: format!("{s}_role"), ..sample("limited") };
-        let limited = SessionManager::default().pool(&limited, "postgres");
+        let limited = crate::connections::postgres::pool(&limited, "postgres");
 
         let candidates = list_candidates(&limited).await.unwrap();
         let oids: Vec<i64> = candidates.iter().filter(|c| c.schema == s).map(|c| c.oid).collect();
@@ -1153,7 +1152,7 @@ mod tests {
         // evidently re-describes); it guards against a future caching change.
         let port: u16 = std::env::var("HUXDB_TEST_PG_PORT").unwrap().parse().unwrap();
         let config = ConnectionConfig { id: "one".into(), port, ..sample("one") };
-        let pool = SessionManager::default().pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
         let s = fresh_schema("huxdb_diagram_tc");
         run(&pool, format!("CREATE SCHEMA {s}; CREATE TABLE {s}.t (a int, b int); CREATE VIEW {s}.v AS SELECT b FROM {s}.t;")).await;
         let first = view_sources(&pool, rel(&pool, &format!("{s}.v")).await).await.unwrap();
@@ -1172,7 +1171,7 @@ mod tests {
         let view = rel(&pool, &format!("{s}.v")).await;
         let port: u16 = std::env::var("HUXDB_TEST_PG_PORT").unwrap().parse().unwrap();
         let limited = ConnectionConfig { id: "limited".into(), port, username: format!("{s}_role"), ..sample("limited") };
-        let limited = SessionManager::default().pool(&limited, "postgres");
+        let limited = crate::connections::postgres::pool(&limited, "postgres");
         // Preparing the definition needs USAGE on the schema, so the trace is an error.
         assert!(view_sources(&limited, view).await.is_err());
     }

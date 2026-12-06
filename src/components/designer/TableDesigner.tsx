@@ -4,28 +4,31 @@ import { ArrowDown, ArrowUp, KeyRound, ListPlus, Plus, RotateCw, Save, Trash2 } 
 import * as api from "../../lib/api";
 import { columnErrors, objectErrors, optionErrors, useTableDesigner } from "../../stores/tableDesigner";
 import type { Designer, ObjectKind } from "../../stores/tableDesigner";
+import type { TableDesignerTab } from "../../lib/engines";
+import { useCapabilities } from "../../stores/connections";
 import { SqlEditor } from "../SqlEditor";
+import { useSqlDialect } from "../sqlDialect";
 import { FieldsGrid } from "./FieldsGrid";
 import { NameDialog } from "./NameDialog";
 import { ChecksGrid, ExcludesGrid, ForeignKeysGrid, IndexesGrid, RulesGrid, TriggersGrid, UniquesGrid } from "./ObjectGrids";
 import { OptionsForm } from "./OptionsForm";
 import { ToolButton } from "../ToolButton";
 
-type DesignerTabName = "fields" | ObjectKind | "options" | "comment" | "sql";
+type DesignerTabName = TableDesignerTab;
 
-const SUB_TABS: { tab: DesignerTabName; label: string }[] = [
-  { tab: "fields", label: "Fields" },
-  { tab: "indexes", label: "Indexes" },
-  { tab: "foreignKeys", label: "Foreign Keys" },
-  { tab: "uniques", label: "Uniques" },
-  { tab: "checks", label: "Checks" },
-  { tab: "excludes", label: "Excludes" },
-  { tab: "triggers", label: "Triggers" },
-  { tab: "rules", label: "Rules" },
-  { tab: "options", label: "Options" },
-  { tab: "comment", label: "Comment" },
-  { tab: "sql", label: "SQL Preview" },
-];
+const SUB_TAB_LABELS: Record<DesignerTabName, string> = {
+  fields: "Fields",
+  indexes: "Indexes",
+  foreignKeys: "Foreign Keys",
+  uniques: "Uniques",
+  checks: "Checks",
+  excludes: "Excludes",
+  triggers: "Triggers",
+  rules: "Rules",
+  options: "Options",
+  comment: "Comment",
+  sql: "SQL Preview",
+};
 
 /** What the toolbar's Add / Delete buttons call the rows of each object tab. */
 const OBJECT_NOUNS: Record<ObjectKind, string> = {
@@ -64,6 +67,7 @@ function tabHasErrors(designer: Designer, tab: DesignerTabName): boolean {
 export function TableDesigner({ id }: { id: string }) {
   const designer = useTableDesigner((s) => s.designers[id]);
   const [subTab, setSubTab] = useState<DesignerTabName>("fields");
+  const subTabs = useCapabilities(designer?.tab.connectionId ?? "").tableDesignerTabs;
   if (!designer) return null;
 
   const store = useTableDesigner.getState();
@@ -124,9 +128,9 @@ export function TableDesigner({ id }: { id: string }) {
       </div>
 
       <div role="tablist" className="tabs tabs-border tabs-sm border-b border-base-300 px-2">
-        {SUB_TABS.map(({ tab, label }) => (
+        {subTabs.map((tab) => (
           <button key={tab} type="button" role="tab" className={`tab gap-1 ${subTab === tab ? "tab-active" : ""}`} onClick={() => setSubTab(tab)}>
-            {label}
+            {SUB_TAB_LABELS[tab]}
             {tabHasErrors(designer, tab) && <span className="status status-error" aria-label="Has errors" />}
           </button>
         ))}
@@ -169,6 +173,7 @@ export function TableDesigner({ id }: { id: string }) {
 /** The statements Save would run, regenerated whenever this tab is shown. */
 function SqlPreview({ designer }: { designer: Designer }) {
   const { original, edited } = designer;
+  const dialect = useSqlDialect(designer.tab.connectionId);
   const [text, setText] = useState("");
 
   useEffect(() => {
@@ -184,5 +189,5 @@ function SqlPreview({ designer }: { designer: Designer }) {
     };
   }, [original, edited]);
 
-  return <SqlEditor value={text} readOnly className="flex-1" />;
+  return <SqlEditor value={text} dialect={dialect} readOnly className="flex-1" />;
 }

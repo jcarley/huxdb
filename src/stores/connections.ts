@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import * as api from "../lib/api";
-import type { ConnectionConfig } from "../lib/types";
+import { capabilities } from "../lib/engines";
+import type { EngineCapabilities } from "../lib/engines";
+import type { ConnectionConfig, Engine } from "../lib/types";
 import { useExplorer } from "./explorer";
 import { useTabs } from "./tabs";
 
@@ -81,3 +83,13 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
 
 export const useSelectedConnection = () =>
   useConnections((s) => s.connections.find((c) => c.id === s.selectedId) ?? null);
+
+/** A connection's engine; PostgreSQL for one not in the list (yet). */
+export function useEngine(connectionId: string): Engine {
+  return useConnections((s) => s.connections.find((c) => c.id === connectionId)?.engine ?? "postgres");
+}
+
+/** What the UI offers for a connection's engine. */
+export function useCapabilities(connectionId: string): EngineCapabilities {
+  return capabilities(useEngine(connectionId));
+}

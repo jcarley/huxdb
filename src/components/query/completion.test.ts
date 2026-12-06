@@ -1,5 +1,6 @@
 import { CompletionContext } from "@codemirror/autocomplete";
 import type { Completion, CompletionResult, CompletionSource } from "@codemirror/autocomplete";
+import { PostgreSQL } from "@codemirror/lang-sql";
 import type { TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
@@ -99,8 +100,8 @@ describe("names from Phase 3", () => {
   });
 
   it("offers no keywords after a dot", () => {
-    expect(query("u.sel|", { source: keywordSource(true) })).toBeNull();
-    expect(query("sel|", { source: keywordSource(true) })?.options.length).toBeGreaterThan(0);
+    expect(query("u.sel|", { source: keywordSource(PostgreSQL, true) })).toBeNull();
+    expect(query("sel|", { source: keywordSource(PostgreSQL, true) })?.options.length).toBeGreaterThan(0);
   });
 });
 

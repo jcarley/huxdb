@@ -23,6 +23,7 @@ import { objectErrors, useTableDesigner } from "../../stores/tableDesigner";
 import type { ObjectKind, ObjectOf } from "../../stores/tableDesigner";
 import { Modal } from "../Modal";
 import { SqlEditor } from "../SqlEditor";
+import { useSqlDialect } from "../sqlDialect";
 import { ColumnPickerDialog } from "./ColumnPickerDialog";
 import type { PickedKey } from "./ColumnPickerDialog";
 import { DesignerId } from "./context";
@@ -418,9 +419,12 @@ function RuleEventCell({ row }: { row: number }) {
 /** Edits SQL in a CodeMirror dialog; the value only changes on OK. */
 function SqlEditDialog({ title, value, onSave, onClose }: { title: string; value: string; onSave: (sql: string) => void; onClose: () => void }) {
   const [sql, setSql] = useState(value);
+  const id = useContext(DesignerId);
+  const connectionId = useTableDesigner((s) => s.designers[id]?.tab.connectionId ?? "");
+  const dialect = useSqlDialect(connectionId);
   return (
     <Modal title={title} onClose={onClose} className="max-w-3xl">
-      <SqlEditor value={sql} onChange={setSql} className="h-64 rounded-box border border-base-300" />
+      <SqlEditor value={sql} dialect={dialect} onChange={setSql} className="h-64 rounded-box border border-base-300" />
       <div className="modal-action">
         <button type="button" className="btn" onClick={onClose}>
           Cancel

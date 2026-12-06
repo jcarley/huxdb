@@ -78,6 +78,7 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
 
   const toConfig = (): ConnectionConfig => ({
     id: initial.id,
+    engine: initial.engine,
     name: draft.name.trim(),
     host: draft.host.trim(),
     port: Number(draft.port),

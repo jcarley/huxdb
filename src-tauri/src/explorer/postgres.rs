@@ -364,7 +364,6 @@ pub async fn list_views(pool: &PgPool, schema: &str) -> Result<Vec<ViewInfo>, St
 mod tests {
     use super::*;
     use crate::connections::model::sample;
-    use crate::explorer::sessions::SessionManager;
 
     #[test]
     fn assembles_the_catalog_and_drops_orphans() {
@@ -407,8 +406,7 @@ mod tests {
     async fn builds_the_completion_catalog_on_live_server() {
         let port: u16 = std::env::var("HUXDB_TEST_PG_PORT").unwrap().parse().unwrap();
         let config = crate::connections::model::ConnectionConfig { id: "live".into(), port, ..sample("live") };
-        let sessions = SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
 
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS \"Huxdb Catalog\" CASCADE;
@@ -474,8 +472,7 @@ mod tests {
             port,
             ..sample("live")
         };
-        let sessions = SessionManager::default();
-        let pool = sessions.pool(&config, "postgres");
+        let pool = crate::connections::postgres::pool(&config, "postgres");
 
         sqlx::raw_sql(
             "DROP SCHEMA IF EXISTS huxdb_tree_test CASCADE;
