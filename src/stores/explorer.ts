@@ -7,7 +7,7 @@ import type { SchemaObjects } from "../lib/types";
 import { useConnections } from "./connections";
 import { useTabs } from "./tabs";
 
-export type ObjectGroup = "tables" | "views" | "materializedViews" | "functions";
+export type ObjectGroup = "tables" | "views" | "materializedViews" | "functions" | "indexes" | "triggers";
 
 /** Identifies a tree node. Only connection, database and schema nodes load data. */
 export type TreeNodeRef =

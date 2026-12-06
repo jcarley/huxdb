@@ -5,51 +5,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use sqlx::PgPool;
 
-#[derive(Debug, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SchemaObjects {
-    pub tables: Vec<String>,
-    pub views: Vec<String>,
-    pub materialized_views: Vec<String>,
-    pub functions: Vec<FunctionInfo>,
-}
-
-/// A function or procedure. `arguments` (identity argument types, e.g. `integer, text`)
-/// tells overloads apart.
-#[derive(Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct FunctionInfo {
-    pub name: String,
-    pub arguments: String,
-}
-
-/// One row of the details pane's tables list.
-#[derive(Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TableInfo {
-    pub name: String,
-    /// Planner estimate (`pg_class.reltuples`); `None` if never analyzed or partitioned.
-    /// Before PostgreSQL 14 "never analyzed" was 0 rows in 0 pages rather than -1,
-    /// so on those servers an analyzed empty table shows as unknown too.
-    pub rows: Option<i64>,
-    pub oid: i64,
-    pub owner: String,
-    /// Created by initdb (OID below `FirstNormalObjectId`, 16384).
-    pub system_table: bool,
-    pub comment: Option<String>,
-}
-
-/// One row of the details pane's views list.
-#[derive(Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewInfo {
-    pub name: String,
-    pub oid: i64,
-    pub owner: String,
-    /// Created by initdb (OID below `FirstNormalObjectId`, 16384).
-    pub system_view: bool,
-    pub comment: Option<String>,
-}
+use super::model::{FunctionInfo, SchemaObjects, TableInfo, ViewInfo};
 
 /// What code completion knows about a database.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -320,8 +276,9 @@ pub async fn list_tables(pool: &PgPool, schema: &str) -> Result<Vec<TableInfo>, 
         .map(|(name, rows, oid, owner, system_table, comment)| TableInfo {
             name,
             rows,
-            oid,
-            owner,
+            oid: Some(oid),
+            owner: Some(owner),
+            kind: None,
             system_table,
             comment,
         })
@@ -352,8 +309,8 @@ pub async fn list_views(pool: &PgPool, schema: &str) -> Result<Vec<ViewInfo>, St
         .into_iter()
         .map(|(name, oid, owner, system_view, comment)| ViewInfo {
             name,
-            oid,
-            owner,
+            oid: Some(oid),
+            owner: Some(owner),
             system_view,
             comment,
         })
@@ -514,7 +471,7 @@ mod tests {
         assert_eq!(names, ["a_table", "b_table"]);
         let a = &tables[0];
         assert_eq!(a.comment.as_deref(), Some("hello"));
-        assert_eq!(a.owner, "postgres");
+        assert_eq!(a.owner.as_deref(), Some("postgres"));
         assert!(!a.system_table);
         assert_eq!(a.rows, None, "never analyzed");
         assert_eq!(tables[1].comment, None);
@@ -526,7 +483,7 @@ mod tests {
         assert_eq!(names, ["a_view", "b_view"], "matviews are excluded");
         let a = &views[0];
         assert_eq!(a.comment.as_deref(), Some("a view"));
-        assert_eq!(a.owner, "postgres");
+        assert_eq!(a.owner.as_deref(), Some("postgres"));
         assert!(!a.system_view);
         assert_eq!(views[1].comment, None);
 

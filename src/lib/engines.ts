@@ -4,24 +4,34 @@
 // and column definitions.
 
 import type { ObjectGroup } from "../stores/explorer";
+import type { DesignerKind } from "../stores/tabs";
 import type { ObjectKind } from "../stores/tableDesigner";
 import { PG_TYPES } from "./pgTypes";
 import type { Engine } from "./types";
 
 /** Columns of the tables list after Name. */
-export type TableColumnKey = "rows" | "oid" | "owner" | "systemTable" | "comment";
+export type TableColumnKey = "rows" | "oid" | "owner" | "kind" | "systemTable" | "comment";
 /** Columns of the views list after Name. */
 export type ViewColumnKey = "oid" | "owner" | "systemView" | "comment";
 export type TableDesignerTab = "fields" | ObjectKind | "options" | "comment" | "sql";
 export type ViewDesignerSection = "definition" | "advanced" | "comment" | "sql";
 /** A CodeMirror `lang-sql` dialect, mapped to the object in `components/sqlDialect.ts`. */
-export type SqlDialectName = "postgresql";
+export type SqlDialectName = "postgresql" | "sqlite";
 
 export interface EngineCapabilities {
+  /** For the connection dialog's title and engine picker. */
+  label: string;
+  /** Whether the tree has a schema level. Without one (SQLite), a database's
+   * row is also its schema: its node ref has `schema` equal to `database`. */
+  schemaLevel: boolean;
   /** A schema's groups in the object tree, in order. */
   treeGroups: readonly ObjectGroup[];
   tableColumns: readonly TableColumnKey[];
   viewColumns: readonly ViewColumnKey[];
+  /** Tab kinds built for this engine; any other tab shows "Not yet available" instead of its editor. */
+  tabKinds: readonly DesignerKind[];
+  /** Whether the tables list asks `tableRowCounts` after it shows, rather than getting rows with the list. */
+  countsRows: boolean;
   /** The table designer's sub-tabs, in order. */
   tableDesignerTabs: readonly TableDesignerTab[];
   /** The view designer's sub-tabs, in order. */
@@ -32,21 +42,45 @@ export interface EngineCapabilities {
 }
 
 const POSTGRES: EngineCapabilities = {
+  label: "PostgreSQL",
+  schemaLevel: true,
   treeGroups: ["tables", "views", "materializedViews", "functions"],
   tableColumns: ["rows", "oid", "owner", "systemTable", "comment"],
   viewColumns: ["oid", "owner", "systemView", "comment"],
+  tabKinds: ["table", "view", "data", "query", "diagram"],
+  countsRows: false,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "excludes", "triggers", "rules", "options", "comment", "sql"],
   viewDesignerSections: ["definition", "advanced", "comment", "sql"],
   dialect: "postgresql",
   types: PG_TYPES,
 };
 
-// SQLite's entry comes with SQLite phase 1; until then no connection can have that engine.
-const CAPABILITIES: { [E in Engine]?: EngineCapabilities } = { postgres: POSTGRES };
+/** STRICT tables' types first, then the affinity names other tools write. */
+export const SQLITE_TYPES: readonly string[] = ["INTEGER", "TEXT", "REAL", "BLOB", "ANY", "INT", "NUMERIC", "BOOLEAN", "DATE", "DATETIME", "VARCHAR"];
+
+// The designers and the query editor aren't built for SQLite until its later
+// phases; their tabs and sections here are what those phases plan.
+const SQLITE: EngineCapabilities = {
+  label: "SQLite",
+  schemaLevel: false,
+  treeGroups: ["tables", "views", "indexes", "triggers"],
+  tableColumns: ["rows", "kind", "systemTable"],
+  viewColumns: ["systemView"],
+  // Each comes with its SQLite phase (2 to 7).
+  tabKinds: [],
+  countsRows: true,
+  tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "triggers", "options", "sql"],
+  viewDesignerSections: ["definition", "sql"],
+  dialect: "sqlite",
+  types: SQLITE_TYPES,
+};
+
+const CAPABILITIES: Record<Engine, EngineCapabilities> = { postgres: POSTGRES, sqlite: SQLITE };
+
+/** Every engine, in the connection dialog's order. */
+export const ENGINES: readonly Engine[] = ["postgres", "sqlite"];
 
 /** What the UI offers for an engine. The result is a constant, so it is safe as a memo dependency. */
 export function capabilities(engine: Engine): EngineCapabilities {
-  const found = CAPABILITIES[engine];
-  if (!found) throw new Error(`No UI capabilities for the ${engine} engine yet`);
-  return found;
+  return CAPABILITIES[engine];
 }

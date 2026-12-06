@@ -1,6 +1,6 @@
 import { Pencil, Plug, RefreshCw, Trash2, Unplug } from "lucide-react";
 import type { ConnectionConfig } from "../../lib/types";
-import { useConnections } from "../../stores/connections";
+import { useCapabilities, useConnections } from "../../stores/connections";
 import { useExplorer } from "../../stores/explorer";
 import { ConnectionIcon } from "../ConnectionIcon";
 import { useContextMenu } from "./ContextMenu";
@@ -8,6 +8,7 @@ import { DiagramsNode } from "./DiagramsNode";
 import type { MenuItem } from "./ContextMenu";
 import { DatabaseNode } from "./DatabaseNode";
 import { QueriesNode } from "./QueriesNode";
+import { SchemaNode } from "./SchemaNode";
 import { TreeNode } from "./TreeNode";
 import { useTreeNode } from "./useTreeNode";
 
@@ -18,6 +19,7 @@ export function ConnectionNode({ connection }: { connection: ConnectionConfig })
   const openMenu = useContextMenu((s) => s.open);
   const { openEditor, requestDelete } = useConnections.getState();
   const isOpen = databases !== undefined;
+  const { schemaLevel } = useCapabilities(connectionId);
 
   const menuItems: MenuItem[] = [
     isOpen
@@ -50,9 +52,14 @@ export function ConnectionNode({ connection }: { connection: ConnectionConfig })
       }}
       onRetry={node.refresh}
     >
-      {databases?.map((database) => (
-        <DatabaseNode key={database} connectionId={connectionId} database={database} />
-      ))}
+      {databases?.map((database) =>
+        schemaLevel ? (
+          <DatabaseNode key={database} connectionId={connectionId} database={database} />
+        ) : (
+          // No schema level: the database's row is its schema's.
+          <SchemaNode key={database} connectionId={connectionId} database={database} schema={database} />
+        ),
+      )}
       <QueriesNode connectionId={connectionId} />
       <DiagramsNode connectionId={connectionId} />
     </TreeNode>

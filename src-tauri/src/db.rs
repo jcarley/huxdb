@@ -3,11 +3,11 @@
 //! each arm, so adding an engine is a compile error at every place that has
 //! to learn about it.
 
-use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
+use sqlx::{PgPool, SqlitePool};
 
 use crate::connections::model::{ConnectionConfig, Engine};
-use crate::connections::postgres;
+use crate::connections::{postgres, sqlite};
 use crate::connections::store::ConnectionStore;
 use crate::explorer::sessions::SessionManager;
 
@@ -15,12 +15,14 @@ use crate::explorer::sessions::SessionManager;
 #[derive(Clone)]
 pub enum Db {
     Pg(PgPool),
+    Sqlite(SqlitePool),
 }
 
 impl Db {
     pub async fn close(&self) {
         match self {
             Db::Pg(pool) => pool.close().await,
+            Db::Sqlite(pool) => pool.close().await,
         }
     }
 }
@@ -30,12 +32,15 @@ pub enum ConnectOptions {
     Pg(PgConnectOptions),
 }
 
-/// The error for an engine that this build can't open yet.
-pub fn unsupported(engine: Engine) -> String {
-    match engine {
-        Engine::Postgres => "PostgreSQL connections aren't available.".into(),
-        Engine::Sqlite => "SQLite connections aren't available yet.".into(),
-    }
+/// The error for a feature SQLite connections don't have yet.
+pub fn not_yet() -> String {
+    "Not yet available for SQLite.".into()
+}
+
+/// The error for a PostgreSQL feature SQLite has no counterpart of; the UI
+/// that would call it is hidden for SQLite.
+pub fn not_in_sqlite(what: &str) -> String {
+    format!("SQLite has no {what}.")
 }
 
 /// The database a command means when it names none.
@@ -61,7 +66,7 @@ pub(crate) fn pool_key(config: &ConnectionConfig, database: &str) -> (String, St
 pub(crate) fn open_pool(config: &ConnectionConfig, database: &str) -> Result<Db, String> {
     match config.engine {
         Engine::Postgres => Ok(Db::Pg(postgres::pool(config, database))),
-        engine @ Engine::Sqlite => Err(unsupported(engine)),
+        Engine::Sqlite => Ok(Db::Sqlite(sqlite::pool(config))),
     }
 }
 
@@ -69,7 +74,7 @@ pub(crate) fn open_pool(config: &ConnectionConfig, database: &str) -> Result<Db,
 pub(crate) fn connect_options(config: &ConnectionConfig, database: &str) -> Result<ConnectOptions, String> {
     match config.engine {
         Engine::Postgres => Ok(ConnectOptions::Pg(postgres::connect_options(config, database))),
-        engine @ Engine::Sqlite => Err(unsupported(engine)),
+        Engine::Sqlite => Err(not_yet()),
     }
 }
 

@@ -5,6 +5,7 @@ import { PG_TYPES } from "./pgTypes";
 describe("capabilities", () => {
   it("gives PostgreSQL today's tree, lists, designers, dialect and types", () => {
     const pg = capabilities("postgres");
+    expect(pg.label).toBe("PostgreSQL");
     expect(pg.treeGroups).toEqual(["tables", "views", "materializedViews", "functions"]);
     expect(pg.tableColumns).toEqual(["rows", "oid", "owner", "systemTable", "comment"]);
     expect(pg.viewColumns).toEqual(["oid", "owner", "systemView", "comment"]);
@@ -31,7 +32,17 @@ describe("capabilities", () => {
     expect(capabilities("postgres")).toBe(capabilities("postgres"));
   });
 
-  it("has no SQLite entry before SQLite phase 1", () => {
-    expect(() => capabilities("sqlite")).toThrow();
+  it("gives SQLite a tree without schemas, its own groups and list columns", () => {
+    const sqlite = capabilities("sqlite");
+    expect(sqlite.schemaLevel).toBe(false);
+    expect(sqlite.treeGroups).toEqual(["tables", "views", "indexes", "triggers"]);
+    expect(sqlite.tableColumns).toEqual(["rows", "kind", "systemTable"]);
+    expect(sqlite.viewColumns).toEqual(["systemView"]);
+    expect(sqlite.countsRows).toBe(true);
+    expect(sqlite.tabKinds).toEqual([]);
+    expect(capabilities("postgres").tabKinds).toEqual(["table", "view", "data", "query", "diagram"]);
+    expect(sqlite.dialect).toBe("sqlite");
+    expect(capabilities("postgres").schemaLevel).toBe(true);
+    expect(capabilities("postgres").countsRows).toBe(false);
   });
 });

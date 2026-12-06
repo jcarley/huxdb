@@ -3,16 +3,20 @@
 
 pub mod model;
 pub(crate) mod postgres;
+pub(crate) mod sqlite;
 pub mod store;
 
 use model::{ConnectionConfig, Engine};
 use store::ConnectionStore;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::oneshot;
 
 use crate::diagram::store::DiagramStore;
 use crate::editor::EditorSessions;
 use crate::explorer::sessions::SessionManager;
 use crate::query::QuerySessions;
+use crate::saved_queries::picked;
 use crate::saved_queries::store::SavedQueryStore;
 
 #[tauri::command]
@@ -72,6 +76,30 @@ pub async fn test_connection(config: ConnectionConfig) -> Result<String, String>
     config.validate()?;
     match config.engine {
         Engine::Postgres => postgres::test_connection(&config).await,
-        engine @ Engine::Sqlite => Err(crate::db::unsupported(engine)),
+        Engine::Sqlite => sqlite::test_connection(&config).await,
     }
+}
+
+/// Browse… for a SQLite profile's file: an existing file's path, or `None` if cancelled.
+#[tauri::command]
+pub async fn pick_sqlite_file(app: AppHandle) -> Result<Option<String>, String> {
+    let (sender, receiver) = oneshot::channel();
+    app.dialog().file().set_title("Open SQLite Database").pick_file(move |path| {
+        let _ = sender.send(path);
+    });
+    Ok(picked(receiver).await?.map(|path| path.display().to_string()))
+}
+
+/// Create New… for a SQLite profile: asks where, and makes an empty database
+/// there. The only way huxdb creates a database file. A file that already
+/// exists is kept and opened as it is, even if the dialog offered to replace it.
+#[tauri::command]
+pub async fn create_sqlite_file(app: AppHandle) -> Result<Option<String>, String> {
+    let (sender, receiver) = oneshot::channel();
+    app.dialog().file().set_title("New SQLite Database").set_file_name("database.sqlite").save_file(move |path| {
+        let _ = sender.send(path);
+    });
+    let Some(path) = picked(receiver).await? else { return Ok(None) };
+    sqlite::create_file(&path)?;
+    Ok(Some(path.display().to_string()))
 }

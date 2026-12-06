@@ -17,6 +17,18 @@ export interface ConnectionConfig {
   database: string | null;
   sslMode: SslMode;
   color: string | null;
+  /** SQLite: the database file's full path. */
+  path: string;
+  /** SQLite: files attached beside it on every connection. */
+  attached: AttachedDatabase[];
+  /** SQLite: `PRAGMA foreign_keys` on each connection. */
+  enforceForeignKeys: boolean;
+}
+
+/** A SQLite file attached as `alias`. */
+export interface AttachedDatabase {
+  alias: string;
+  path: string;
 }
 
 export const SSL_MODES: { value: SslMode; label: string; description: string }[] = [
@@ -42,10 +54,11 @@ export const CONNECTION_COLORS = [
   "#ec4899",
 ];
 
-export function newConnection(): ConnectionConfig {
+/** A blank profile for `engine`. */
+export function newConnection(engine: Engine = "postgres"): ConnectionConfig {
   return {
     id: "",
-    engine: "postgres",
+    engine,
     name: "",
     host: "localhost",
     port: 5432,
@@ -54,10 +67,13 @@ export function newConnection(): ConnectionConfig {
     database: null,
     sslMode: "prefer",
     color: null,
+    path: "",
+    attached: [],
+    enforceForeignKeys: true,
   };
 }
 
-// Mirrors `src-tauri/src/explorer/postgres.rs`.
+// Mirrors `src-tauri/src/explorer/model.rs`. A field an engine has no counterpart for is null or empty there.
 
 /** A function or procedure; `arguments` (identity argument types) tells overloads apart. */
 export interface FunctionInfo {
@@ -68,30 +84,70 @@ export interface FunctionInfo {
 export interface SchemaObjects {
   tables: string[];
   views: string[];
+  /** PostgreSQL only. */
   materializedViews: string[];
+  /** PostgreSQL only. */
   functions: FunctionInfo[];
+  /** SQLite only. */
+  indexes: string[];
+  /** SQLite only. */
+  triggers: string[];
 }
 
 /** One row of the details pane's tables list. */
 export interface TableInfo {
   name: string;
-  /** Planner estimate; null if the table was never analyzed or is partitioned. */
+  /** PostgreSQL: the planner's estimate, null if never analyzed or partitioned. SQLite: null; counted by `tableRowCounts`. */
   rows: number | null;
-  oid: number;
-  owner: string;
-  /** Created by initdb (OID below 16384). */
+  /** PostgreSQL only. */
+  oid: number | null;
+  /** PostgreSQL only. */
+  owner: string | null;
+  /** SQLite only: Normal, WITHOUT ROWID, STRICT, both, Virtual or Shadow. */
+  kind: string | null;
+  /** PostgreSQL: created by initdb (OID below 16384). SQLite: a `sqlite_` name or a shadow table. */
   systemTable: boolean;
+  /** PostgreSQL only. */
   comment: string | null;
 }
 
 /** One row of the details pane's views list. */
 export interface ViewInfo {
   name: string;
-  oid: number;
-  owner: string;
-  /** Created by initdb (OID below 16384). */
+  /** PostgreSQL only. */
+  oid: number | null;
+  /** PostgreSQL only. */
+  owner: string | null;
+  /** PostgreSQL: created by initdb (OID below 16384). SQLite: a `sqlite_` name. */
   systemView: boolean;
+  /** PostgreSQL only. */
   comment: string | null;
+}
+
+/** One row of SQLite's indexes list. */
+export interface IndexInfo {
+  name: string;
+  table: string;
+  unique: boolean;
+  /** Key columns in order; an expression is `<expression>`. */
+  columns: string;
+  partial: boolean;
+}
+
+/** One row of SQLite's triggers list. */
+export interface TriggerInfo {
+  name: string;
+  table: string;
+  /** BEFORE, AFTER or INSTEAD OF. */
+  timing: string;
+  /** INSERT, DELETE, UPDATE or UPDATE OF <columns>. */
+  event: string;
+}
+
+/** A table's exact row count; null if counting took too long or failed. */
+export interface RowCount {
+  name: string;
+  rows: number | null;
 }
 
 // Mirrors src-tauri/src/designer/model.rs

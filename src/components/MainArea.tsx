@@ -1,6 +1,7 @@
 import { Eye, Network, PencilRuler, SquareTerminal, Table, X } from "lucide-react";
 import { lazy, Suspense } from "react";
 import type { ReactNode } from "react";
+import { useCapabilities } from "../stores/connections";
 import { dataDirty, useDataEditor } from "../stores/dataEditor";
 import { diagramDirty, useDiagrams } from "../stores/diagram";
 import { queryDirty, useQueryEditor } from "../stores/queryEditor";
@@ -47,6 +48,10 @@ export function MainArea() {
 }
 
 function TabContent({ tab }: { tab: DesignerTab }) {
+  const { tabKinds, label } = useCapabilities(tab.connectionId);
+  if (!tabKinds.includes(tab.kind)) {
+    return <div className="flex flex-1 items-center justify-center text-base-content/50">Not yet available for {label}.</div>;
+  }
   switch (tab.kind) {
     case "table":
       return <TableDesigner id={tab.id} />;

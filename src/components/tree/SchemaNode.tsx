@@ -1,4 +1,4 @@
-import { Eye, FolderTree, Layers, Network, PencilRuler, Plus, RefreshCw, SquareFunction, Table } from "lucide-react";
+import { Database, Eye, FolderTree, Layers, ListTree, Network, PencilRuler, Plus, RefreshCw, SquareFunction, Table, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { SchemaObjects } from "../../lib/types";
 import { useCapabilities } from "../../stores/connections";
@@ -17,6 +17,8 @@ const GROUPS: Record<ObjectGroup, { label: string; icon: LucideIcon }> = {
   views: { label: "Views", icon: Eye },
   materializedViews: { label: "Materialized Views", icon: Layers },
   functions: { label: "Functions", icon: SquareFunction },
+  indexes: { label: "Indexes", icon: ListTree },
+  triggers: { label: "Triggers", icon: Zap },
 };
 
 /** Display names for a group's objects; functions include argument types to tell overloads apart. */
@@ -32,16 +34,20 @@ interface SchemaProps {
   schema: string;
 }
 
+/** A schema's row and its groups. For an engine without a schema level (SQLite)
+ * it stands in for the database, one level up, with `schema` equal to `database`. */
 export function SchemaNode({ connectionId, database, schema }: SchemaProps) {
   const node = useTreeNode({ kind: "schema", connectionId, database, schema });
   const objects = useExplorer((s) => s.objects[node.key]);
   const openMenu = useContextMenu((s) => s.open);
-  const groups = useCapabilities(connectionId).treeGroups;
+  const { treeGroups: groups, schemaLevel } = useCapabilities(connectionId);
+  const depth = schemaLevel ? 2 : 1;
+  const Icon = schemaLevel ? FolderTree : Database;
 
   return (
     <TreeNode
-      depth={2}
-      icon={<FolderTree className="size-4 shrink-0 text-base-content/70" strokeWidth={1.75} />}
+      depth={depth}
+      icon={<Icon className="size-4 shrink-0 text-base-content/70" strokeWidth={1.75} />}
       label={schema}
       selected={node.selected}
       expanded={node.expanded}
@@ -64,6 +70,7 @@ export function SchemaNode({ connectionId, database, schema }: SchemaProps) {
         groups.map((group) => (
           <GroupNode
             key={group}
+            depth={depth + 1}
             parent={{ connectionId, database, schema }}
             group={group}
             label={GROUPS[group].label}
@@ -76,6 +83,7 @@ export function SchemaNode({ connectionId, database, schema }: SchemaProps) {
 }
 
 interface GroupProps {
+  depth: number;
   parent: SchemaProps;
   group: ObjectGroup;
   label: string;
@@ -95,13 +103,13 @@ const newItem = (parent: SchemaProps, group: ObjectGroup) => {
   return { label: `New ${noun}`, icon: Plus, onClick: () => useTabs.getState().openDesigner(kind, parent, null) };
 };
 
-function GroupNode({ parent, group, label, icon: Icon, names }: GroupProps) {
+function GroupNode({ depth, parent, group, label, icon: Icon, names }: GroupProps) {
   const node = useTreeNode({ kind: "group", ...parent, group });
   const openMenu = useContextMenu((s) => s.open);
 
   return (
     <TreeNode
-      depth={3}
+      depth={depth}
       icon={<Icon className="size-4 shrink-0 text-primary" strokeWidth={1.75} />}
       label={label}
       suffix={`(${names.length})`}
@@ -122,13 +130,22 @@ function GroupNode({ parent, group, label, icon: Icon, names }: GroupProps) {
       }
     >
       {names.map((name) => (
-        <ObjectNode key={name} parent={parent} group={group} name={name} icon={Icon} />
+        <ObjectNode key={name} depth={depth + 1} parent={parent} group={group} name={name} icon={Icon} />
       ))}
     </TreeNode>
   );
 }
 
-function ObjectNode({ parent, group, name, icon: Icon }: { parent: SchemaProps; group: ObjectGroup; name: string; icon: LucideIcon }) {
+interface ObjectProps {
+  depth: number;
+  parent: SchemaProps;
+  group: ObjectGroup;
+  name: string;
+  icon: LucideIcon;
+}
+
+/** An object row. Indexes and triggers have no menu until the SQLite table designer (its Phase 6) opens them. */
+function ObjectNode({ depth, parent, group, name, icon: Icon }: ObjectProps) {
   const node = useTreeNode({ kind: "object", ...parent, group, name });
   const openMenu = useContextMenu((s) => s.open);
   const designer = DESIGNERS[group];
@@ -137,7 +154,7 @@ function ObjectNode({ parent, group, name, icon: Icon }: { parent: SchemaProps; 
 
   return (
     <TreeNode
-      depth={4}
+      depth={depth}
       icon={<Icon className="size-4 shrink-0 text-base-content/60" strokeWidth={1.5} />}
       label={name}
       selected={node.selected}

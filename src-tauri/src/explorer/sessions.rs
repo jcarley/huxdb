@@ -60,7 +60,7 @@ fn close_in_background(pool: Db) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connections::model::{Engine, sample};
+    use crate::connections::model::{sample, sample_sqlite};
 
     fn with_id(id: &str) -> ConnectionConfig {
         ConnectionConfig { id: id.into(), ..sample(id) }
@@ -69,6 +69,7 @@ mod tests {
     fn pg(db: Db) -> sqlx::PgPool {
         match db {
             Db::Pg(pool) => pool,
+            Db::Sqlite(_) => panic!("expected a PostgreSQL pool"),
         }
     }
 
@@ -108,10 +109,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_engine_this_build_cannot_open_is_an_error() {
+    async fn a_sqlite_profile_has_one_pool_for_every_attached_database() {
         let sessions = SessionManager::default();
-        let sqlite = ConnectionConfig { engine: Engine::Sqlite, ..with_id("s") };
-        assert!(sessions.pool(&sqlite, "main").is_err());
-        assert!(sessions.keys().is_empty());
+        let sqlite = ConnectionConfig { id: "s".into(), ..sample_sqlite("s", "/nowhere.db") };
+        assert!(matches!(sessions.pool(&sqlite, "main").unwrap(), Db::Sqlite(_)));
+        sessions.pool(&sqlite, "other").unwrap();
+        assert_eq!(sessions.keys(), vec![("s".to_string(), String::new())]);
     }
 }

@@ -51,6 +51,9 @@ function ConfirmDelete({ pendingDelete }: { pendingDelete: ConnectionConfig }) {
       <p>
         Are you sure you want to delete <strong>{pendingDelete.name}</strong>? This cannot be undone.
       </p>
+      {pendingDelete.engine === "sqlite" && (
+        <p className="mt-2 text-sm break-all text-base-content/70">The database file stays where it is: {pendingDelete.path}</p>
+      )}
       {files.length > 0 && (
         <div className="mt-4 text-sm">
           <label className="label cursor-pointer justify-start gap-2 text-base-content">

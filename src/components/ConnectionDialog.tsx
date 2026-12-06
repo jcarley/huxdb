@@ -1,23 +1,14 @@
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Check, Plug, X } from "lucide-react";
-import { errorMessage, testConnection } from "../lib/api";
+import { Check, FilePlus, FolderOpen, Plug, Plus, Trash2, X } from "lucide-react";
+import { createSqliteFile, errorMessage, pickSqliteFile, testConnection } from "../lib/api";
+import { aliasFor, MAX_ATTACHED, toConfig, toDraft, validateDraft } from "../lib/connectionForm";
+import type { Draft } from "../lib/connectionForm";
+import { capabilities, ENGINES } from "../lib/engines";
 import { CONNECTION_COLORS, SSL_MODES } from "../lib/types";
-import type { ConnectionConfig, SslMode } from "../lib/types";
+import type { AttachedDatabase, ConnectionConfig, Engine } from "../lib/types";
 import { useConnections } from "../stores/connections";
 import { Modal } from "./Modal";
-
-/** Form values; port stays a string while being typed. */
-interface Draft {
-  name: string;
-  host: string;
-  port: string;
-  username: string;
-  password: string;
-  database: string;
-  sslMode: SslMode;
-  color: string | null;
-}
 
 type Tab = "general" | "ssl";
 type TestState =
@@ -25,26 +16,6 @@ type TestState =
   | { status: "testing" }
   | { status: "ok"; version: string }
   | { status: "failed"; error: string };
-
-const toDraft = (c: ConnectionConfig): Draft => ({
-  ...c,
-  port: String(c.port),
-  database: c.database ?? "",
-});
-
-/** Client-side checks mirroring `ConnectionConfig::validate` in Rust. */
-function validate(d: Draft, others: ConnectionConfig[]): Partial<Record<keyof Draft, string>> {
-  const errors: Partial<Record<keyof Draft, string>> = {};
-  const name = d.name.trim();
-  if (!name) errors.name = "Connection name is required.";
-  else if (others.some((c) => c.name.toLowerCase() === name.toLowerCase()))
-    errors.name = "A connection with this name already exists.";
-  if (!d.host.trim()) errors.host = "Host is required.";
-  const port = Number(d.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) errors.port = "Port must be between 1 and 65535.";
-  if (!d.username.trim()) errors.username = "User name is required.";
-  return errors;
-}
 
 export function ConnectionDialog() {
   const editing = useConnections((s) => s.editing);
@@ -64,10 +35,11 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
   const testRun = useRef(0);
 
   const isNew = initial.id === "";
-  const errors = validate(
+  const errors = validateDraft(
     draft,
     connections.filter((c) => c.id !== initial.id),
   );
+  const isPostgres = draft.engine === "postgres";
   const valid = Object.keys(errors).length === 0;
 
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => {
@@ -76,18 +48,13 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
     setTest({ status: "idle" });
   };
 
-  const toConfig = (): ConnectionConfig => ({
-    id: initial.id,
-    engine: initial.engine,
-    name: draft.name.trim(),
-    host: draft.host.trim(),
-    port: Number(draft.port),
-    username: draft.username.trim(),
-    password: draft.password,
-    database: draft.database.trim() || null,
-    sslMode: draft.sslMode,
-    color: draft.color,
-  });
+  const config = (): ConnectionConfig => toConfig(initial.id, draft);
+
+  /** Switching engine keeps the name and colour; each engine's own fields stay as they were. */
+  const setEngine = (engine: Engine) => {
+    update("engine", engine);
+    setTab("general");
+  };
 
   /** Shows field errors and jumps to the General tab, where all validated fields live. */
   const ensureValid = () => {
@@ -103,7 +70,7 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
     setTest({ status: "testing" });
     let result: TestState;
     try {
-      result = { status: "ok", version: await testConnection(toConfig()) };
+      result = { status: "ok", version: await testConnection(config()) };
     } catch (err) {
       result = { status: "failed", error: errorMessage(err) };
     }
@@ -116,20 +83,37 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
     setSaving(true);
     setSaveError(null);
     try {
-      await save(toConfig());
+      await save(config());
     } catch (err) {
       setSaveError(errorMessage(err));
       setSaving(false);
     }
   };
 
-  const fieldError = (key: keyof Draft) => (showErrors ? errors[key] : undefined);
+  const fieldError = (key: string) => (showErrors ? errors[key] : undefined);
 
   return (
-    <Modal title={isNew ? "New Connection - PostgreSQL" : `Edit Connection - ${initial.name}`} onClose={closeEditor} dismissible={!saving} className="max-w-xl">
+    <Modal title={isNew ? `New Connection - ${capabilities(draft.engine).label}` : `Edit Connection - ${initial.name}`} onClose={closeEditor} dismissible={!saving} className="max-w-xl">
       <form onSubmit={onSubmit} noValidate>
+        {isNew && (
+          // A saved connection's engine is fixed: its tabs, queries and diagrams are written for it.
+          <div role="radiogroup" aria-label="Database type" className="join mb-3">
+            {ENGINES.map((engine) => (
+              <button
+                key={engine}
+                type="button"
+                role="radio"
+                aria-checked={draft.engine === engine}
+                className={`btn btn-sm join-item ${draft.engine === engine ? "btn-active" : ""}`}
+                onClick={() => setEngine(engine)}
+              >
+                {capabilities(engine).label}
+              </button>
+            ))}
+          </div>
+        )}
         <div role="tablist" className="tabs tabs-border mb-4">
-          {(["general", "ssl"] as const).map((t) => (
+          {(isPostgres ? (["general", "ssl"] as const) : (["general"] as const)).map((t) => (
             <button
               key={t}
               type="button"
@@ -152,6 +136,9 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
                 data-autofocus
               />
             </Field>
+            {!isPostgres && <SqliteFields draft={draft} update={update} fieldError={fieldError} />}
+            {isPostgres && (
+              <>
             <Field label="Host" error={fieldError("host")}>
               <input
                 className="input input-sm w-full"
@@ -196,6 +183,8 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
                 onChange={(e) => update("password", e.target.value)}
               />
             </Field>
+              </>
+            )}
             <Field label="Color">
               <ColorPicker value={draft.color} onChange={(color) => update("color", color)} />
             </Field>
@@ -245,6 +234,105 @@ function ConnectionForm({ initial }: { initial: ConnectionConfig }) {
         </div>
       </form>
     </Modal>
+  );
+}
+
+type Update = <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+
+/** File, attached databases and foreign keys, for a SQLite profile. */
+function SqliteFields({ draft, update, fieldError }: { draft: Draft; update: Update; fieldError: (key: string) => string | undefined }) {
+  const [fileError, setFileError] = useState<string | null>(null);
+  const setAttached = (attached: AttachedDatabase[]) => update("attached", attached);
+
+  /** Runs a file dialog; a failure shows under the file field. */
+  const withDialog = async (dialog: () => Promise<string | null>, use: (path: string) => void) => {
+    setFileError(null);
+    try {
+      const path = await dialog();
+      if (path) use(path);
+    } catch (err) {
+      setFileError(errorMessage(err));
+    }
+  };
+
+  const attach = () =>
+    withDialog(pickSqliteFile, (path) => {
+      const alias = aliasFor(path, draft.attached.map((a) => a.alias));
+      setAttached([...draft.attached, { alias, path }]);
+    });
+
+  const editRow = (row: number, change: Partial<AttachedDatabase>) =>
+    setAttached(draft.attached.map((a, i) => (i === row ? { ...a, ...change } : a)));
+
+  return (
+    <>
+      <Field label="Database File" error={fieldError("path") ?? fileError ?? undefined}>
+        <div className="flex gap-1.5">
+          <input
+            className="input input-sm min-w-0 flex-1"
+            value={draft.path}
+            placeholder="/path/to/database.sqlite"
+            onChange={(e) => update("path", e.target.value)}
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          <button type="button" className="btn btn-sm" title="Open an existing file" onClick={() => withDialog(pickSqliteFile, (p) => update("path", p))}>
+            <FolderOpen className="size-4" /> Browse…
+          </button>
+          <button type="button" className="btn btn-sm" title="Create a new, empty database file" onClick={() => withDialog(createSqliteFile, (p) => update("path", p))}>
+            <FilePlus className="size-4" /> Create New…
+          </button>
+        </div>
+      </Field>
+      <Field label="Attached" error={fieldError("attachedList")}>
+        <div className="space-y-1.5">
+          {draft.attached.map((a, row) => (
+            <div key={row}>
+              <div className="flex gap-1.5">
+                <input
+                  className="input input-sm w-28"
+                  value={a.alias}
+                  aria-label="Alias"
+                  placeholder="alias"
+                  onChange={(e) => editRow(row, { alias: e.target.value })}
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
+                <input
+                  className="input input-sm min-w-0 flex-1"
+                  value={a.path}
+                  aria-label="File"
+                  onChange={(e) => editRow(row, { path: e.target.value })}
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
+                <button type="button" className="btn btn-sm btn-ghost btn-square" title="Browse…" onClick={() => withDialog(pickSqliteFile, (path) => editRow(row, { path }))}>
+                  <FolderOpen className="size-4" />
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost btn-square" title="Detach" onClick={() => setAttached(draft.attached.filter((_, i) => i !== row))}>
+                  <Trash2 className="size-4" />
+                </button>
+              </div>
+              {fieldError(`attached.${row}`) && <span className="mt-1 block text-xs text-error">{fieldError(`attached.${row}`)}</span>}
+            </div>
+          ))}
+          <button type="button" className="btn btn-sm" onClick={attach} disabled={draft.attached.length >= MAX_ATTACHED}>
+            <Plus className="size-4" /> Attach Database…
+          </button>
+        </div>
+      </Field>
+      <Field label="Foreign Keys">
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="checkbox checkbox-sm"
+            checked={draft.enforceForeignKeys}
+            onChange={(e) => update("enforceForeignKeys", e.target.checked)}
+          />
+          Enforce foreign keys
+        </label>
+      </Field>
+    </>
   );
 }
 

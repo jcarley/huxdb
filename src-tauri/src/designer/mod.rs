@@ -27,6 +27,7 @@ pub async fn load_table_design(
 ) -> Result<TableDesign, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::load_table_design(&pool, &schema, &table).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -42,6 +43,7 @@ pub async fn list_table_columns(
 ) -> Result<Vec<String>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_columns(&pool, &schema, &table).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -55,6 +57,7 @@ pub async fn list_roles(
 ) -> Result<Vec<String>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_roles(&pool).await,
+        Db::Sqlite(_) => Err(crate::db::not_in_sqlite("roles")),
     }
 }
 
@@ -68,6 +71,7 @@ pub async fn list_tablespaces(
 ) -> Result<Vec<String>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_tablespaces(&pool).await,
+        Db::Sqlite(_) => Err(crate::db::not_in_sqlite("tablespaces")),
     }
 }
 
@@ -81,6 +85,7 @@ pub async fn list_trigger_functions(
 ) -> Result<Vec<model::QualifiedName>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_trigger_functions(&pool).await,
+        Db::Sqlite(_) => Err(crate::db::not_in_sqlite("trigger functions")),
     }
 }
 
@@ -112,6 +117,7 @@ pub async fn save_table_design(
     let (original, edited) = prepare(original, edited)?;
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::save_table_design(&pool, original.as_ref(), &edited).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -128,6 +134,7 @@ pub async fn load_view_design(
 ) -> Result<ViewDesign, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::load_view_design(&pool, &schema, &view).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -160,6 +167,7 @@ pub async fn save_view_design(
     let (original, edited) = prepare_view(original, edited)?;
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::save_view_design(&pool, original.as_ref(), &edited, recreate).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -174,6 +182,7 @@ pub async fn preview_view_rows(
 ) -> Result<QueryResult, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::preview_rows(&pool, &definition).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -188,5 +197,6 @@ pub async fn explain_view(
 ) -> Result<Vec<String>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::explain(&pool, &definition).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }

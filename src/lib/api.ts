@@ -5,7 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Channel } from "@tauri-apps/api/core";
-import type { CompletionCatalog, ConnectionConfig, DataPage, DataSpec, DataTarget, DiagramCandidate, DiagramContent, DiagramExport, DiagramInfo, DiagramStructure, DiagramSummary, EditBatch, ExportProgress, ExternalFile, ExternalSql, PdfPage, QualifiedName, QueryEvent, QueryResult, QueryTarget, RunScope, SavedDiagram, SavedQuery, SavedQueryInfo, SavedQuerySummary, SchemaObjects, TableDesign, TableInfo, TextRange, ViewColumnSource, ViewDesign, ViewInfo } from "./types";
+import type { CompletionCatalog, IndexInfo, RowCount, TriggerInfo, ConnectionConfig, DataPage, DataSpec, DataTarget, DiagramCandidate, DiagramContent, DiagramExport, DiagramInfo, DiagramStructure, DiagramSummary, EditBatch, ExportProgress, ExternalFile, ExternalSql, PdfPage, QualifiedName, QueryEvent, QueryResult, QueryTarget, RunScope, SavedDiagram, SavedQuery, SavedQueryInfo, SavedQuerySummary, SchemaObjects, TableDesign, TableInfo, TextRange, ViewColumnSource, ViewDesign, ViewInfo } from "./types";
 
 export const listConnections = () => invoke<ConnectionConfig[]>("list_connections");
 
@@ -15,9 +15,15 @@ export const saveConnection = (config: ConnectionConfig) =>
 /** `deleteFiles` also removes its saved queries and diagrams; otherwise their files stay. */
 export const deleteConnection = (id: string, deleteFiles: boolean) => invoke<void>("delete_connection", { id, deleteFiles });
 
-/** Resolves to the server's `version()` string. */
+/** Resolves to the server's `version()` string, or SQLite's version and journal mode. */
 export const testConnection = (config: ConnectionConfig) =>
   invoke<string>("test_connection", { config });
+
+/** Browse… for a SQLite file; null if cancelled. */
+export const pickSqliteFile = () => invoke<string | null>("pick_sqlite_file");
+
+/** Create New… for a SQLite file: makes an empty database where the user says (an existing file is kept); null if cancelled. */
+export const createSqliteFile = () => invoke<string | null>("create_sqlite_file");
 
 // Object tree (`src-tauri/src/explorer/mod.rs`).
 
@@ -41,6 +47,18 @@ export const listTables = (connectionId: string, database: string, schema: strin
 
 export const listViews = (connectionId: string, database: string, schema: string) =>
   invoke<ViewInfo[]>("list_views", { connectionId, database, schema });
+
+/** SQLite only. */
+export const listIndexes = (connectionId: string, database: string, schema: string) =>
+  invoke<IndexInfo[]>("list_indexes", { connectionId, database, schema });
+
+/** SQLite only. */
+export const listTriggers = (connectionId: string, database: string, schema: string) =>
+  invoke<TriggerInfo[]>("list_triggers", { connectionId, database, schema });
+
+/** SQLite only: exact counts for the tables list, asked for after it shows. */
+export const tableRowCounts = (connectionId: string, database: string, schema: string) =>
+  invoke<RowCount[]>("table_row_counts", { connectionId, database, schema });
 
 export const diagramCandidates = (connectionId: string, database: string) =>
   invoke<DiagramCandidate[]>("diagram_candidates", { connectionId, database });

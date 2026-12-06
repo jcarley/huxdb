@@ -69,6 +69,10 @@ impl ConnectionStore {
                 .iter_mut()
                 .find(|c| c.id == config.id)
                 .ok_or("That connection no longer exists.")?;
+            // Open tabs, saved queries and diagrams are written for one engine.
+            if slot.engine != config.engine {
+                return Err("A connection's database type can't be changed.".into());
+            }
             *slot = config.clone();
         }
 
@@ -124,6 +128,16 @@ mod tests {
 
         store.delete(&renamed.id).unwrap();
         assert!(store_in(&dir).list().is_empty());
+    }
+
+    #[test]
+    fn a_saved_connection_keeps_its_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(&dir);
+        let saved = store.save(sample("pg")).unwrap();
+        let switched = ConnectionConfig { id: saved.id.clone(), ..crate::connections::model::sample_sqlite("pg", "/x.db") };
+        assert!(store.save(switched).unwrap_err().contains("type"));
+        assert_eq!(store.get(&saved.id), Some(saved));
     }
 
     #[test]

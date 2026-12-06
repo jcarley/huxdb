@@ -16,13 +16,21 @@ export function ConnectionDetails() {
     );
   }
 
-  const rows: [string, string][] = [
-    ["Host", connection.host],
-    ["Port", String(connection.port)],
-    ["Initial Database", connection.database ?? "postgres (default)"],
-    ["User Name", connection.username],
-    ["SSL Mode", SSL_MODES.find((m) => m.value === connection.sslMode)?.label ?? connection.sslMode],
-  ];
+  const rows: [string, string][] =
+    connection.engine === "sqlite"
+      ? [
+          ["Type", "SQLite"],
+          ["Database File", connection.path],
+          ...connection.attached.map((a): [string, string] => [`Attached as ${a.alias}`, a.path]),
+          ["Foreign Keys", connection.enforceForeignKeys ? "Enforced" : "Not enforced"],
+        ]
+      : [
+          ["Host", connection.host],
+          ["Port", String(connection.port)],
+          ["Initial Database", connection.database ?? "postgres (default)"],
+          ["User Name", connection.username],
+          ["SSL Mode", SSL_MODES.find((m) => m.value === connection.sslMode)?.label ?? connection.sslMode],
+        ];
 
   return (
     <section className="flex-1 overflow-y-auto p-6">

@@ -32,6 +32,7 @@ pub async fn diagram_candidates(
 ) -> Result<Vec<DiagramCandidate>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_candidates(&pool).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -46,6 +47,7 @@ pub async fn diagram_structure(
 ) -> Result<DiagramStructure, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::load_structure(&pool, &oids).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -60,6 +62,7 @@ pub async fn diagram_related(
 ) -> Result<Vec<i64>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::related_tables(&pool, &oids).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -75,6 +78,7 @@ pub async fn diagram_view_sources(
 ) -> Result<Vec<ViewColumnSource>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::view_sources(&pool, oid).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 

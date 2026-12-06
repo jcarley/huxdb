@@ -43,6 +43,8 @@ impl EditorSession {
     async fn cancel(&self, db: &Db) -> Result<(), String> {
         match (self, db) {
             (EditorSession::Pg(session), Db::Pg(pool)) => session.cancel(pool).await,
+            // A profile's engine can't change, so its tabs' sessions match its pool.
+            (EditorSession::Pg(_), Db::Sqlite(_)) => Ok(()),
         }
     }
 }
@@ -103,6 +105,7 @@ pub async fn session_begin(
 ) -> Result<(), String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => editors.pg(&tab_id, &connection_id).begin(&pool).await,
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -175,6 +178,7 @@ pub async fn data_fetch_page(
             let mut lease = session.lease(&pool).await?;
             postgres::fetch_page(&mut lease, &target.schema, &target.table, &spec, range.offset, range.limit).await
         }
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -194,6 +198,7 @@ pub async fn data_count(
             let mut lease = session.lease(&pool).await?;
             postgres::count_rows(&mut lease, &target.schema, &target.table, &spec).await
         }
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
 
@@ -213,5 +218,6 @@ pub async fn data_apply(
             let mut lease = session.lease(&pool).await?;
             postgres::apply_edits(&mut lease, &target.schema, &target.table, &batch).await
         }
+        Db::Sqlite(_) => Err(crate::db::not_yet()),
     }
 }
