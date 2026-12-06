@@ -35,7 +35,17 @@ pub struct ColumnDesign {
     pub comment: Option<String>,
     /// 1-based position in the primary key, or `None` if the column isn't in it.
     pub key_order: Option<u32>,
+    /// SQLite: the column's COLLATE.
+    #[serde(default)]
+    pub collation: Option<String>,
+    /// SQLite: `INTEGER PRIMARY KEY AUTOINCREMENT`.
+    #[serde(default)]
+    pub autoincrement: bool,
+    /// SQLite: a generated column is STORED (otherwise VIRTUAL).
+    #[serde(default)]
+    pub generated_stored: bool,
 }
+
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +72,14 @@ pub struct TableDesign {
     pub options: TableOptions,
     #[serde(default)]
     pub rules: Vec<RuleDesign>,
+    /// SQLite: why the design can't be saved (a table huxdb can't read, or not an
+    /// ordinary table). The designer still shows it.
+    #[serde(default)]
+    pub read_only: Option<String>,
+    /// SQLite: clauses of the table's text that the design doesn't hold, which a
+    /// rebuild would lose (e.g. `ON CONFLICT` on a constraint).
+    #[serde(default)]
+    pub unmodeled: Vec<String>,
 }
 
 /// The event a rule rewrites. ON SELECT rules would turn a table into a view
@@ -160,6 +178,10 @@ pub struct TriggerDesign {
     /// triggers, transition tables). Such a trigger is only kept, renamed,
     /// enabled or disabled, commented or dropped.
     pub definition: Option<String>,
+    /// SQLite: the statements between BEGIN and END. SQLite triggers carry their
+    /// statements instead of calling a function.
+    #[serde(default)]
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -203,6 +225,12 @@ pub struct TableOptions {
     pub partition_key: Option<String>,
     /// Read-only: for a partition, its parent and bounds.
     pub partition_of: Option<String>,
+    /// SQLite: WITHOUT ROWID.
+    #[serde(default)]
+    pub without_rowid: bool,
+    /// SQLite: STRICT.
+    #[serde(default)]
+    pub strict: bool,
 }
 
 /// One key of an index: a column name, or an expression when it names no column.
@@ -211,6 +239,9 @@ pub struct TableOptions {
 pub struct IndexColumn {
     pub column: String,
     pub descending: bool,
+    /// SQLite: the key's COLLATE.
+    #[serde(default)]
+    pub collation: Option<String>,
 }
 
 /// An index that doesn't back a constraint (those show on the constraint tabs).
@@ -284,13 +315,14 @@ fn clean(value: &Option<String>) -> Option<String> {
 }
 
 impl ColumnDesign {
-    fn normalized(&self) -> Self {
+    fn normalized(&self, keys_not_null: bool) -> Self {
         let identity = self.identity;
         Self {
             name: self.name.trim().to_string(),
             data_type: self.data_type.trim().to_string(),
             // PostgreSQL makes identity and primary key columns NOT NULL anyway.
-            not_null: self.not_null || identity.is_some() || self.key_order.is_some(),
+            not_null: self.not_null || identity.is_some() || (keys_not_null && self.key_order.is_some()),
+            collation: clean(&self.collation),
             default: clean(&self.default),
             generated: clean(&self.generated),
             comment: clean(&self.comment),
@@ -311,7 +343,7 @@ impl IndexDesign {
             columns: self
                 .columns
                 .iter()
-                .map(|c| IndexColumn { column: c.column.trim().to_string(), ..c.clone() })
+                .map(|c| IndexColumn { column: c.column.trim().to_string(), collation: clean(&c.collation), ..c.clone() })
                 .filter(|c| !c.column.is_empty())
                 .collect(),
             method: match self.method.trim() {
@@ -382,6 +414,7 @@ impl TriggerDesign {
             function_name: self.function_name.trim().to_string(),
             arguments: self.arguments.trim().to_string(),
             comment: clean(&self.comment),
+            body: self.body.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
             ..self.clone()
         }
     }
@@ -448,12 +481,22 @@ fn check_name(label: &str, original_name: &Option<String>, name: &str, comment: 
 impl TableDesign {
     /// Trims names and types, and blanks out empty defaults and comments.
     pub fn normalized(&self) -> Self {
+        self.normalized_with(true)
+    }
+
+    /// As `normalized`, but leaves a key column's NOT NULL as it is: SQLite lets a
+    /// primary key column that isn't a rowid alias hold NULL.
+    pub fn normalized_sqlite(&self) -> Self {
+        self.normalized_with(false)
+    }
+
+    fn normalized_with(&self, keys_not_null: bool) -> Self {
         Self {
             schema: self.schema.clone(),
             name: self.name.trim().to_string(),
             comment: clean(&self.comment),
             primary_key_name: clean(&self.primary_key_name),
-            columns: self.columns.iter().map(ColumnDesign::normalized).collect(),
+            columns: self.columns.iter().map(|c| c.normalized(keys_not_null)).collect(),
             indexes: self.indexes.iter().map(IndexDesign::normalized).collect(),
             foreign_keys: self.foreign_keys.iter().map(ForeignKeyDesign::normalized).collect(),
             uniques: self.uniques.iter().map(UniqueDesign::normalized).collect(),
@@ -462,6 +505,8 @@ impl TableDesign {
             triggers: self.triggers.iter().map(TriggerDesign::normalized).collect(),
             rules: self.rules.iter().map(RuleDesign::normalized).collect(),
             options: self.options.normalized(),
+            read_only: self.read_only.clone(),
+            unmodeled: self.unmodeled.clone(),
         }
     }
 

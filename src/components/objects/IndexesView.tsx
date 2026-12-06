@@ -4,6 +4,7 @@ import type { IndexInfo } from "../../lib/types";
 import { ObjectListView, useSchemaList } from "./ObjectListView";
 import type { ObjectColumn } from "./ObjectListView";
 import type { ObjectAction } from "./ObjectToolbar";
+import { designOwner, designOwnerOf, ownerMenu } from "./ownerTable";
 
 const yesNo = (value: boolean) => (value ? "Yes" : "No");
 
@@ -14,12 +15,15 @@ const COLUMNS: ObjectColumn<IndexInfo>[] = [
   { header: "Partial", cell: (i) => yesNo(i.partial) },
 ];
 
-// Placeholders until the SQLite table designer (its Phase 6) edits indexes.
-const ACTIONS: ObjectAction[] = [
-  { icon: PencilRuler, label: "Design Index", needsSelection: true },
-  { icon: Plus, label: "New Index" },
-  { icon: Trash2, label: "Delete Index", needsSelection: true },
-];
+/** Design and New open the selected index's table on its Index tab (New then needs Add Index there); Delete is a placeholder. */
+const actions = (props: IndexesViewProps): ObjectAction[] => {
+  const open = () => props.selectedName && void designOwnerOf(props, "indexes", props.selectedName);
+  return [
+    { icon: PencilRuler, label: "Design Index", needsSelection: true, onClick: open },
+    { icon: Plus, label: "New Index", needsSelection: true, onClick: open },
+    { icon: Trash2, label: "Delete Index", needsSelection: true },
+  ];
+};
 
 interface IndexesViewProps {
   connectionId: string;
@@ -37,7 +41,9 @@ export function IndexesView(props: IndexesViewProps) {
       selectedName={props.selectedName}
       icon={ListTree}
       columns={COLUMNS}
-      actions={ACTIONS}
+      actions={actions(props)}
+      onOpen={(row: IndexInfo) => designOwner(props, "indexes", row)}
+      rowMenu={(row: IndexInfo) => ownerMenu(() => designOwner(props, "indexes", row))}
       emptyText="No indexes"
     />
   );

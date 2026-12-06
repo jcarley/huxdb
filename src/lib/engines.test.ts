@@ -39,7 +39,10 @@ describe("capabilities", () => {
     expect(sqlite.tableColumns).toEqual(["rows", "kind", "systemTable"]);
     expect(sqlite.viewColumns).toEqual(["systemView"]);
     expect(sqlite.countsRows).toBe(true);
-    expect(sqlite.tabKinds).toEqual(["view", "data", "query", "diagram"]);
+    expect(sqlite.tabKinds).toEqual(["table", "view", "data", "query", "diagram"]);
+    expect(sqlite.tableDesigner.triggerBody).toBe(true);
+    expect(sqlite.tableDesigner.hiddenColumns.triggers).toContain("function");
+    expect(capabilities("postgres").tableDesigner.hiddenColumns.triggers).toEqual(["body"]);
     expect(sqlite.stopRollsBackWrites).toBe(true);
     expect(capabilities("postgres").stopRollsBackWrites).toBe(false);
     expect(capabilities("postgres").tabKinds).toEqual(["table", "view", "data", "query", "diagram"]);

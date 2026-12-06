@@ -171,6 +171,12 @@ export interface ColumnDesign {
   comment: string | null;
   /** 1-based position in the primary key. */
   keyOrder: number | null;
+  /** SQLite: the field's COLLATE. */
+  collation: string | null;
+  /** SQLite: `INTEGER PRIMARY KEY AUTOINCREMENT`. */
+  autoincrement: boolean;
+  /** SQLite: a generated field is STORED (otherwise VIRTUAL). */
+  generatedStored: boolean;
 }
 
 export interface TableDesign {
@@ -187,6 +193,10 @@ export interface TableDesign {
   triggers: TriggerDesign[];
   options: TableOptions;
   rules: RuleDesign[];
+  /** SQLite: why the design can't be saved (a table huxdb can't read, or not an ordinary table). */
+  readOnly: string | null;
+  /** SQLite: clauses of the table's text the design doesn't hold, which a rebuild would lose. */
+  unmodeled: string[];
 }
 
 /** ON SELECT rules would turn a table into a view, so they aren't offered. */
@@ -249,6 +259,8 @@ export interface TriggerDesign {
   comment: string | null;
   /** Set for triggers the designer can't edit (constraint triggers, transition tables). */
   definition: string | null;
+  /** SQLite: the statements between BEGIN and END, which it runs instead of a function. */
+  body: string | null;
 }
 
 export interface QualifiedName {
@@ -279,12 +291,18 @@ export interface TableOptions {
   partitionKey: string | null;
   /** Read-only: a partition's parent and bounds. */
   partitionOf: string | null;
+  /** SQLite: WITHOUT ROWID. */
+  withoutRowid: boolean;
+  /** SQLite: STRICT. */
+  strict: boolean;
 }
 
 /** An index key: a column name, or an expression when it names no column. */
 export interface IndexColumn {
   column: string;
   descending: boolean;
+  /** SQLite: the key's COLLATE. */
+  collation: string | null;
 }
 
 /** Indexes backing a primary key or unique constraint show on those tabs, not here. */
@@ -384,6 +402,7 @@ export const newTrigger = (): TriggerDesign => ({
   enabled: "origin",
   comment: null,
   definition: null,
+  body: null,
 });
 
 export const newRule = (): RuleDesign => ({
@@ -406,6 +425,8 @@ export const newOptions = (): TableOptions => ({
   partitionBy: null,
   partitionKey: null,
   partitionOf: null,
+  withoutRowid: false,
+  strict: false,
 });
 
 export const newCheck = (): CheckDesign => ({ originalName: null, name: "", expression: "", noInherit: false, comment: null });
@@ -422,6 +443,9 @@ export const newColumn = (): ColumnDesign => ({
   generated: null,
   comment: null,
   keyOrder: null,
+  collation: null,
+  autoincrement: false,
+  generatedStored: false,
 });
 
 // Mirrors src-tauri/src/designer/view.rs and view_postgres.rs

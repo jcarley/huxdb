@@ -99,6 +99,7 @@ pub async fn load_table_design(pool: &PgPool, schema: &str, table: &str) -> Resu
                 generated,
                 comment,
                 key_order,
+                ..Default::default()
             }
         })
         .collect();
@@ -118,6 +119,7 @@ pub async fn load_table_design(pool: &PgPool, schema: &str, table: &str) -> Resu
         triggers: load_triggers(pool, schema, table).await?,
         options: load_options(pool, schema, table).await?,
         rules: load_rules(pool, schema, table).await?,
+        ..Default::default()
     })
 }
 
@@ -364,6 +366,7 @@ async fn load_triggers(pool: &PgPool, schema: &str, table: &str) -> Result<Vec<T
                 },
                 comment,
                 definition: read_only.then_some(definition),
+                body: None,
             }
         })
         .collect())
@@ -424,6 +427,7 @@ async fn load_options(pool: &PgPool, schema: &str, table: &str) -> Result<TableO
         partition_by: None,
         partition_key,
         partition_of,
+        ..Default::default()
     })
 }
 
@@ -602,7 +606,7 @@ async fn load_indexes(pool: &PgPool, schema: &str, table: &str) -> Result<Vec<In
             columns: keys
                 .into_iter()
                 .zip(descending.into_iter().chain(std::iter::repeat(false)))
-                .map(|(column, descending)| IndexColumn { column, descending })
+                .map(|(column, descending)| IndexColumn { column, descending, collation: None })
                 .collect(),
             method,
             unique,
@@ -1643,7 +1647,7 @@ mod tests {
         IndexDesign {
             original_name: Some(name.into()),
             name: name.into(),
-            columns: columns.iter().map(|c| IndexColumn { column: c.to_string(), descending: false }).collect(),
+            columns: columns.iter().map(|c| IndexColumn { column: c.to_string(), descending: false, collation: None }).collect(),
             method: "btree".into(),
             ..Default::default()
         }
@@ -1877,8 +1881,8 @@ mod tests {
                 IndexDesign {
                     name: "items_name_idx".into(),
                     columns: vec![
-                        IndexColumn { column: "name".into(), descending: true },
-                        IndexColumn { column: "lower(name)".into(), descending: false },
+                        IndexColumn { column: "name".into(), descending: true, collation: None },
+                        IndexColumn { column: "lower(name)".into(), descending: false, collation: None },
                     ],
                     predicate: Some("price > 0".into()),
                     comment: Some("lookups".into()),
@@ -1887,7 +1891,7 @@ mod tests {
                 IndexDesign {
                     name: "items_price_brin".into(),
                     method: "BRIN".into(),
-                    columns: vec![IndexColumn { column: "price".into(), descending: false }],
+                    columns: vec![IndexColumn { column: "price".into(), descending: false, collation: None }],
                     ..Default::default()
                 },
             ],
@@ -1923,7 +1927,7 @@ mod tests {
         assert_eq!(indexes, ["items_name_idx", "items_price_brin"]);
         let x = &loaded.indexes[0];
         assert_eq!(x.method, "btree");
-        assert_eq!(x.columns, [IndexColumn { column: "name".into(), descending: true }, IndexColumn { column: "lower(name)".into(), descending: false }]);
+        assert_eq!(x.columns, [IndexColumn { column: "name".into(), descending: true, collation: None }, IndexColumn { column: "lower(name)".into(), descending: false, collation: None }]);
         assert_eq!(x.predicate.as_deref(), Some("(price > (0)::numeric)"));
         assert_eq!(x.comment.as_deref(), Some("lookups"));
         assert_eq!(loaded.indexes[1].method, "brin");

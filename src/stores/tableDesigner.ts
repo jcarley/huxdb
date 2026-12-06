@@ -17,6 +17,8 @@ import type {
   UniqueDesign,
 } from "../lib/types";
 import { invalidateCatalog } from "../lib/catalog";
+import type { TableDesignerRules, TableDesignerTab } from "../lib/engines";
+import { capabilitiesOf } from "./connections";
 import { useExplorer } from "./explorer";
 import { useTabs } from "./tabs";
 import type { DesignerTab } from "./tabs";
@@ -57,6 +59,8 @@ export interface Designer {
   showErrors: boolean;
   /** The new-table name prompt is open. */
   askingName: boolean;
+  /** The sub-tab showing; kept here so the tree and lists can open a table on one. */
+  subTab: TableDesignerTab;
 }
 
 interface TableDesignerState {
@@ -87,7 +91,11 @@ interface TableDesignerState {
   setAskingName: (id: string, value: boolean) => void;
   /** Runs the save. Resolves to whether it succeeded. */
   save: (id: string, name?: string) => Promise<boolean>;
+  setSubTab: (id: string, subTab: TableDesignerTab) => void;
 }
+
+/** The table designer's rules for a designer's engine. */
+export const rulesOf = (d: Designer): TableDesignerRules => capabilitiesOf(d.tab.connectionId).tableDesigner;
 
 const emptyDesign = (tab: DesignerTab): TableDesign => ({
   schema: tab.schema,
@@ -103,6 +111,8 @@ const emptyDesign = (tab: DesignerTab): TableDesign => ({
   triggers: [],
   options: newOptions(),
   rules: [],
+  readOnly: null,
+  unmodeled: [],
 });
 
 const NO_SELECTION: Record<ObjectKind, number | null> = {
@@ -192,17 +202,20 @@ function updateReferences(design: TableDesign, from: string, to: string | null):
 }
 
 /** Errors per cell of an index / constraint row, mirroring the backend's checks. */
-export function objectErrors(design: TableDesign, kind: ObjectKind, row: number): Record<string, string> {
+export function objectErrors(design: TableDesign, kind: ObjectKind, row: number, rules: TableDesignerRules): Record<string, string> {
   const errors: Record<string, string> = {};
   const x = design[kind][row] as ObjectOf[ObjectKind] | undefined;
   if (!x) return errors;
   const name = x.name.trim();
-  if (kind === "triggers" || kind === "rules") {
-    const noun = kind === "triggers" ? "trigger" : "rule";
+  const same = (a: string, b: string) => (rules.ignoreCase ? a.toLowerCase() === b.toLowerCase() : a === b);
+  if (kind === "triggers" || kind === "rules" || (kind === "indexes" && rules.indexNameRequired)) {
+    const noun = { triggers: "trigger", rules: "rule", indexes: "index" }[kind as string];
     const others = (design[kind] as { name: string }[]).filter((o) => o !== x);
     if (!name) errors.name = "Name is required.";
     else if (kind === "rules" && name === "_RETURN") errors.name = "_RETURN is reserved for views.";
-    else if (others.some((o) => o.name.trim() === name)) errors.name = `The name is used by another ${noun}.`;
+    else if (others.some((o) => same(o.name.trim(), name))) errors.name = `The name is used by another ${noun}.`;
+  } else if (!rules.namedConstraints) {
+    // SQLite: constraints may be unnamed, and their names needn't be unique.
   } else if (!name && x.originalName) errors.name = "An existing object needs a name.";
   else if (!name && x.comment?.trim()) errors.name = "A name is required to add a comment.";
   else if (name) {
@@ -212,8 +225,9 @@ export function objectErrors(design: TableDesign, kind: ObjectKind, row: number)
     ];
     if (names.includes(name)) errors.name = "The name is used by another index or constraint.";
   }
-  const fields = new Set(design.columns.map((c) => c.name.trim()));
-  const missing = (list: string[]) => list.find((c) => !fields.has(c));
+  const key = (n: string) => (rules.ignoreCase ? n.trim().toLowerCase() : n.trim());
+  const fields = new Set(design.columns.map((c) => key(c.name)));
+  const missing = (list: string[]) => list.find((c) => !fields.has(key(c)));
   switch (kind) {
     case "indexes":
       if ((x as IndexDesign).columns.length === 0) errors.columns = "Choose at least one field.";
@@ -229,6 +243,7 @@ export function objectErrors(design: TableDesign, kind: ObjectKind, row: number)
       if (fk.columns.length === 0) errors.columns = "Choose at least one field.";
       else if (missing(fk.columns)) errors.columns = `There is no field "${missing(fk.columns)}".`;
       if (!fk.refSchema || !fk.refTable) errors.refTable = "Choose the referenced table.";
+      else if (rules.refKeyByDefault && fk.refColumns.length === 0) break; // the referenced table's primary key
       else if (fk.refColumns.length !== fk.columns.length) errors.refColumns = "Choose one referenced field for each field.";
       break;
     }
@@ -244,6 +259,14 @@ export function objectErrors(design: TableDesign, kind: ObjectKind, row: number)
     case "triggers": {
       const t = x as TriggerDesign;
       if (t.definition !== null) break; // read-only
+      if (rules.triggerBody) {
+        if ([t.onInsert, t.onUpdate, t.onDelete, t.onTruncate].filter(Boolean).length !== 1 || t.onTruncate) {
+          errors.events = "Choose one event: Insert, Update or Delete.";
+        }
+        if (t.onUpdate && missing(t.updateColumns)) errors.updateColumns = `There is no field "${missing(t.updateColumns)}".`;
+        if (!t.body?.trim()) errors.body = "The statements to run are required.";
+        break;
+      }
       if (!(t.onInsert || t.onUpdate || t.onDelete || t.onTruncate)) errors.events = "Choose at least one event.";
       else if (t.onTruncate && t.forEachRow) errors.events = "TRUNCATE triggers must fire for each statement.";
       if (t.onUpdate && missing(t.updateColumns)) errors.updateColumns = `There is no field "${missing(t.updateColumns)}".`;
@@ -262,9 +285,14 @@ export function objectErrors(design: TableDesign, kind: ObjectKind, row: number)
 }
 
 /** Errors on the Options tab, mirroring the backend's checks. */
-export function optionErrors(design: TableDesign): Record<string, string> {
+export function optionErrors(design: TableDesign, rules: TableDesignerRules): Record<string, string> {
   const o = design.options;
   const errors: Record<string, string> = {};
+  if (rules.sqliteFields) {
+    const keys = design.columns.filter((c) => c.keyOrder !== null).length;
+    if (o.withoutRowid && keys === 0) errors.withoutRowid = "A WITHOUT ROWID table needs a primary key.";
+    else if (o.withoutRowid && design.columns.some((c) => c.autoincrement)) errors.withoutRowid = "A WITHOUT ROWID table can't use AUTOINCREMENT.";
+  }
   if (o.fillFactor !== null && (o.fillFactor < 10 || o.fillFactor > 100)) errors.fillFactor = "Fill factor must be between 10 and 100.";
   if (o.partitionBy) {
     if (o.partitionBy.keys.length === 0) errors.partitionBy = "Choose at least one partition key.";
@@ -280,26 +308,42 @@ function renumberKeys(columns: ColumnDesign[]): ColumnDesign[] {
   return columns.map((c) => (c.keyOrder === null ? c : { ...c, keyOrder: keyed.indexOf(c) + 1 }));
 }
 
-export type FieldErrors = Partial<Record<"name" | "dataType" | "length" | "scale", string>>;
+export type FieldErrors = Partial<Record<"name" | "dataType" | "length" | "scale" | "autoincrement", string>>;
 
-/** Per-field checks, repeating the backend's `TableDesign::validate` so errors show in the grid. */
-export function columnErrors(columns: ColumnDesign[], row: number): FieldErrors {
+/** SQLite's STRICT tables take only these types. */
+export const STRICT_TYPES = ["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"];
+
+/** Per-field checks, repeating the backend's validation so errors show in the grid. */
+export function columnErrors(design: TableDesign, row: number, rules: TableDesignerRules): FieldErrors {
+  const { columns } = design;
   const c = columns[row];
   const errors: FieldErrors = {};
+  const key = (n: string) => (rules.ignoreCase ? n.trim().toLowerCase() : n.trim());
   const name = c.name.trim();
   if (!name) errors.name = "Name is required.";
-  else if (columns.some((o, i) => i !== row && o.name.trim() === name)) errors.name = "Name is used more than once.";
-  if (!c.dataType.trim()) errors.dataType = "Type is required.";
+  else if (columns.some((o, i) => i !== row && key(o.name) === key(name))) errors.name = "Name is used more than once.";
+  const type = c.dataType.trim();
+  if (!type && rules.typeRequired) errors.dataType = "Type is required.";
+  if (rules.sqliteFields && design.options.strict) {
+    if (!STRICT_TYPES.includes(type.toUpperCase())) errors.dataType = "A STRICT table's types are INT, INTEGER, REAL, TEXT, BLOB and ANY.";
+    else if (c.length !== null) errors.length = "A STRICT table's types take no length.";
+  }
+  if (c.autoincrement) {
+    const keys = columns.filter((o) => o.keyOrder !== null).length;
+    if (type.toUpperCase() !== "INTEGER" || c.keyOrder === null || keys !== 1) {
+      errors.autoincrement = "AUTOINCREMENT needs an INTEGER field that is the whole primary key.";
+    }
+  }
   if (c.length !== null && c.length <= 0) errors.length = "Length must be greater than 0.";
   if (c.scale !== null && c.scale < 0) errors.scale = "Scale can't be negative.";
   else if (c.scale !== null && c.length === null) errors.scale = "Scale needs a length.";
   return errors;
 }
 
-const hasErrors = (design: TableDesign) =>
-  design.columns.some((_, row) => Object.keys(columnErrors(design.columns, row)).length > 0) ||
-  OBJECT_KINDS.some((kind) => design[kind].some((_, row) => Object.keys(objectErrors(design, kind, row)).length > 0)) ||
-  Object.keys(optionErrors(design)).length > 0;
+const hasErrors = (design: TableDesign, rules: TableDesignerRules) =>
+  design.columns.some((_, row) => Object.keys(columnErrors(design, row, rules)).length > 0) ||
+  OBJECT_KINDS.some((kind) => design[kind].some((_, row) => Object.keys(objectErrors(design, kind, row, rules)).length > 0)) ||
+  Object.keys(optionErrors(design, rules)).length > 0;
 
 /** Whether a designer has edits that aren't saved. */
 export const designerDirty = (d: Designer | undefined) => !!d && JSON.stringify(d.edited) !== JSON.stringify(d.baseline);
@@ -345,6 +389,7 @@ export const useTableDesigner = create<TableDesignerState>((set, get) => {
             saveError: null,
             showErrors: false,
             askingName: false,
+            subTab: "fields",
           },
         },
       }));
@@ -440,6 +485,8 @@ export const useTableDesigner = create<TableDesignerState>((set, get) => {
 
     setOptions: (id, change) => patch(id, (d) => ({ edited: { ...d.edited, options: { ...d.edited.options, ...change } } })),
 
+    setSubTab: (id, subTab) => patch(id, () => ({ subTab })),
+
     selectObject: (id, kind, row) => patch(id, (d) => ({ selectedObjects: { ...d.selectedObjects, [kind]: row } })),
 
     updateObject: (id, kind, row, change) =>
@@ -473,7 +520,11 @@ export const useTableDesigner = create<TableDesignerState>((set, get) => {
     requestSave: (id) => {
       const d = get().designers[id];
       if (!d || d.saving) return;
-      if (hasErrors(d.edited)) {
+      if (d.edited.readOnly) {
+        patch(id, () => ({ saveError: d.edited.readOnly }));
+        return;
+      }
+      if (hasErrors(d.edited, rulesOf(d))) {
         patch(id, () => ({ showErrors: true, saveError: "Fix the highlighted cells before saving." }));
         return;
       }

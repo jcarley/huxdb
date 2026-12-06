@@ -22,7 +22,7 @@ use crate::sql_sqlite::{Token, lex, lex_spans};
 /// How long Preview and Explain may run.
 const READ_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(30) };
 
-fn err(e: sqlx::Error) -> String {
+pub(crate) fn err(e: sqlx::Error) -> String {
     match e.as_database_error() {
         Some(db) => db.message().to_string(),
         None => e.to_string(),
@@ -98,7 +98,7 @@ fn column_list_sql(text: &str) -> String {
 
 /// A trigger's text with its name qualified by `schema`: run unqualified, `CREATE TRIGGER
 /// … ON v` looks for `v` in `main`, and SQLite stores the text without the schema.
-fn qualify_trigger(sql: &str, schema: &str) -> String {
+pub(crate) fn qualify_trigger(sql: &str, schema: &str) -> String {
     let spans = lex_spans(sql);
     let Some(mut j) = spans.iter().position(|(t, _)| t.is("TRIGGER")).map(|i| i + 1) else { return sql.to_string() };
     if spans.get(j).is_some_and(|(t, _)| t.is("IF")) {
@@ -163,7 +163,7 @@ pub async fn load_view_design(pool: &SqlitePool, schema: &str, view: &str) -> Re
 
 /// Why `sql` doesn't prepare, or None if it does. Through the raw handle, so nothing is
 /// cached or run.
-async fn prepare_error(conn: &mut SqliteConnection, sql: &str) -> Result<Option<String>, String> {
+pub(crate) async fn prepare_error(conn: &mut SqliteConnection, sql: &str) -> Result<Option<String>, String> {
     let mut handle = conn.lock_handle().await.map_err(err)?;
     let db = handle.as_raw_handle().as_ptr();
     // SAFETY: the handle is locked, so the connection is open and idle; `sql` outlives the
@@ -175,6 +175,33 @@ async fn prepare_error(conn: &mut SqliteConnection, sql: &str) -> Result<Option<
         ffi::sqlite3_finalize(stmt);
         Ok((rc != ffi::SQLITE_OK).then(|| CStr::from_ptr(ffi::sqlite3_errmsg(db)).to_string_lossy().into_owned()))
     }
+}
+
+/// `BEGIN IMMEDIATE`, saying who to look for when the file is locked.
+pub(crate) async fn begin_immediate(conn: &mut SqliteConnection) -> Result<(), String> {
+    sqlx::raw_sql("BEGIN IMMEDIATE").execute(&mut *conn).await.map(drop).map_err(|e| {
+        let message = err(e);
+        if message.contains("locked") {
+            format!("{message}. Another tab or program holds a write transaction on this file, and it didn't end within 5 seconds.")
+        } else {
+            message
+        }
+    })
+}
+
+/// Commits after `result` succeeded, otherwise rolls back, and passes `result` on. A
+/// connection that may still be in the transaction is closed, never returned to the pool.
+pub(crate) async fn end_write<T>(conn: &mut PoolConnection<Sqlite>, result: Result<T, String>) -> Result<T, String> {
+    let ended = match &result {
+        Ok(_) => sqlx::raw_sql("COMMIT").execute(&mut **conn).await.map_err(err),
+        Err(_) => sqlx::raw_sql("ROLLBACK").execute(&mut **conn).await.map_err(err),
+    };
+    if let Err(e) = ended {
+        conn.close_on_drop();
+        let _ = sqlx::raw_sql("ROLLBACK").execute(&mut **conn).await;
+        return Err(result.err().unwrap_or(e));
+    }
+    result
 }
 
 /// Every view of `schema` but `except` that doesn't prepare now, with the reason.
@@ -237,26 +264,9 @@ pub async fn save_view_design(pool: &SqlitePool, original: Option<&ViewDesign>, 
     check_single_read(&mut conn, query_text(&edited.definition))
         .await
         .map_err(|e| format!("The definition must be a single query that changes nothing. {e}"))?;
-    sqlx::raw_sql("BEGIN IMMEDIATE").execute(&mut *conn).await.map_err(|e| {
-        let message = err(e);
-        if message.contains("locked") {
-            format!("{message}. Another tab or program holds a write transaction on this file, and it didn't end within 5 seconds.")
-        } else {
-            message
-        }
-    })?;
+    begin_immediate(&mut conn).await?;
     let result = save_in_transaction(&mut conn, original, edited, &name).await;
-    let ended = match &result {
-        Ok(_) => sqlx::raw_sql("COMMIT").execute(&mut *conn).await.map_err(err),
-        Err(_) => sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await.map_err(err),
-    };
-    if let Err(e) = ended {
-        // Never hand the pool a connection that may still be in the transaction.
-        conn.close_on_drop();
-        let _ = sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await;
-        return Err(result.err().unwrap_or(e));
-    }
-    let warnings = result?;
+    let warnings = end_write(&mut conn, result).await?;
     let mut saved = load_on(&mut conn, &edited.schema, &name).await?;
     saved.warnings = warnings;
     Ok(saved)

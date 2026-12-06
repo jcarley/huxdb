@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ComponentType } from "react";
 import { ArrowDown, ArrowUp, KeyRound, ListPlus, Plus, RotateCw, Save, Trash2 } from "lucide-react";
 import * as api from "../../lib/api";
-import { columnErrors, objectErrors, optionErrors, useTableDesigner } from "../../stores/tableDesigner";
+import { columnErrors, objectErrors, optionErrors, rulesOf, useTableDesigner } from "../../stores/tableDesigner";
 import type { Designer, ObjectKind } from "../../stores/tableDesigner";
 import type { TableDesignerTab } from "../../lib/engines";
 import { useCapabilities } from "../../stores/connections";
@@ -11,7 +11,7 @@ import { useSqlDialect } from "../sqlDialect";
 import { FieldsGrid } from "./FieldsGrid";
 import { NameDialog } from "./NameDialog";
 import { ChecksGrid, ExcludesGrid, ForeignKeysGrid, IndexesGrid, RulesGrid, TriggersGrid, UniquesGrid } from "./ObjectGrids";
-import { OptionsForm } from "./OptionsForm";
+import { OptionsForm, SqliteOptionsForm } from "./OptionsForm";
 import { ToolButton } from "../ToolButton";
 
 type DesignerTabName = TableDesignerTab;
@@ -57,20 +57,24 @@ const isObjectTab = (tab: DesignerTabName): tab is ObjectKind => tab in OBJECT_N
 function tabHasErrors(designer: Designer, tab: DesignerTabName): boolean {
   if (!designer.showErrors) return false;
   const { edited } = designer;
-  if (tab === "fields") return edited.columns.some((_, row) => Object.keys(columnErrors(edited.columns, row)).length > 0);
-  if (isObjectTab(tab)) return edited[tab].some((_, row) => Object.keys(objectErrors(edited, tab, row)).length > 0);
-  if (tab === "options") return Object.keys(optionErrors(edited)).length > 0;
+  const rules = rulesOf(designer);
+  if (tab === "fields") return edited.columns.some((_, row) => Object.keys(columnErrors(edited, row, rules)).length > 0);
+  if (isObjectTab(tab)) return edited[tab].some((_, row) => Object.keys(objectErrors(edited, tab, row, rules)).length > 0);
+  if (tab === "options") return Object.keys(optionErrors(edited, rules)).length > 0;
   return false;
 }
 
 /** Navicat-style table designer for one tab: create a table, or alter an existing one. */
 export function TableDesigner({ id }: { id: string }) {
   const designer = useTableDesigner((s) => s.designers[id]);
-  const [subTab, setSubTab] = useState<DesignerTabName>("fields");
-  const subTabs = useCapabilities(designer?.tab.connectionId ?? "").tableDesignerTabs;
+  const capabilities = useCapabilities(designer?.tab.connectionId ?? "");
+  const subTabs = capabilities.tableDesignerTabs;
   if (!designer) return null;
 
   const store = useTableDesigner.getState();
+  const subTab: DesignerTabName = subTabs.includes(designer.subTab) ? designer.subTab : "fields";
+  const setSubTab = (tab: DesignerTabName) => store.setSubTab(id, tab);
+  const readOnly = designer.edited.readOnly;
   const isNew = designer.original === null;
   const hasRow = designer.selectedRow !== null;
   const lastRow = designer.edited.columns.length - 1;
@@ -96,7 +100,7 @@ export function TableDesigner({ id }: { id: string }) {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-0.5 border-b border-base-300 bg-base-200/50 px-2 py-1">
-        <ToolButton icon={Save} label="Save" disabled={designer.saving} onClick={() => store.requestSave(id)} />
+        <ToolButton icon={Save} label="Save" disabled={designer.saving || readOnly !== null} onClick={() => store.requestSave(id)} />
         {subTab === "fields" && (
           <>
             <div className="divider divider-horizontal mx-1 my-1" />
@@ -136,6 +140,12 @@ export function TableDesigner({ id }: { id: string }) {
         ))}
       </div>
 
+      {readOnly && (
+        <div role="status" className="alert alert-warning alert-soft m-2 rounded-md py-2 text-sm">
+          <span className="select-text">{readOnly} The designer shows it, but can't save it.</span>
+        </div>
+      )}
+
       {designer.saveError && (
         <div role="alert" className="alert alert-error alert-soft m-2 items-start rounded-md py-2 text-sm">
           <pre className="font-sans whitespace-pre-wrap select-text">{designer.saveError}</pre>
@@ -144,7 +154,7 @@ export function TableDesigner({ id }: { id: string }) {
 
       {subTab === "fields" && <FieldsGrid id={id} designer={designer} />}
       {ObjectGrid && <ObjectGrid id={id} />}
-      {subTab === "options" && <OptionsForm id={id} />}
+      {subTab === "options" && (capabilities.tableDesigner.sqliteFields ? <SqliteOptionsForm id={id} /> : <OptionsForm id={id} />)}
       {subTab === "comment" && (
         <textarea
           className="textarea m-3 min-h-40 w-auto max-w-2xl"
@@ -170,6 +180,9 @@ export function TableDesigner({ id }: { id: string }) {
   );
 }
 
+/** A statement ends with `;`; a note that is only comments (SQLite's rebuild list) doesn't. */
+const withSemicolon = (statement: string) => (statement.split("\n").every((line) => line.startsWith("--")) ? statement : `${statement};`);
+
 /** The statements Save would run, regenerated whenever this tab is shown. */
 function SqlPreview({ designer }: { designer: Designer }) {
   const { original, edited } = designer;
@@ -180,14 +193,14 @@ function SqlPreview({ designer }: { designer: Designer }) {
     let ignore = false;
     // A new table has no name until its first save.
     const design = edited.name.trim() ? edited : { ...edited, name: "Untitled" };
-    api.previewTableDdl(original, design).then(
-      (statements) => !ignore && setText(statements.length ? statements.map((s) => `${s};`).join("\n\n") : "-- No changes"),
+    api.previewTableDdl(designer.tab.connectionId, original, design).then(
+      (statements) => !ignore && setText(statements.length ? statements.map(withSemicolon).join("\n\n") : "-- No changes"),
       (err) => !ignore && setText(`-- ${api.errorMessage(err)}`),
     );
     return () => {
       ignore = true;
     };
-  }, [original, edited]);
+  }, [designer.tab.connectionId, original, edited]);
 
   return <SqlEditor value={text} dialect={dialect} readOnly className="flex-1" />;
 }

@@ -7,6 +7,7 @@ import { useExplorer } from "../../stores/explorer";
 import type { ObjectGroup } from "../../stores/explorer";
 import { useTabs } from "../../stores/tabs";
 import type { DesignerKind } from "../../stores/tabs";
+import { designOwnerOf, ownerMenu } from "../objects/ownerTable";
 import { useContextMenu } from "./ContextMenu";
 import { TreeNode } from "./TreeNode";
 import { useTreeNode } from "./useTreeNode";
@@ -144,13 +145,30 @@ interface ObjectProps {
   icon: LucideIcon;
 }
 
-/** An object row. Indexes and triggers have no menu until the SQLite table designer (its Phase 6) opens them. */
+/** An object row. A SQLite index or trigger opens its table's designer on its sub-tab. */
 function ObjectNode({ depth, parent, group, name, icon: Icon }: ObjectProps) {
   const node = useTreeNode({ kind: "object", ...parent, group, name });
   const openMenu = useContextMenu((s) => s.open);
   const designer = DESIGNERS[group];
   const isTable = group === "tables";
   const openData = () => useTabs.getState().openDataEditor(parent, name);
+  if (group === "indexes" || group === "triggers") {
+    const open = () => void designOwnerOf(parent, group, name);
+    return (
+      <TreeNode
+        depth={depth}
+        icon={<Icon className="size-4 shrink-0 text-base-content/60" strokeWidth={1.5} />}
+        label={name}
+        selected={node.selected}
+        onClick={node.select}
+        onDoubleClick={open}
+        onContextMenu={(e) => {
+          node.select();
+          openMenu(e, ownerMenu(open));
+        }}
+      />
+    );
+  }
 
   return (
     <TreeNode

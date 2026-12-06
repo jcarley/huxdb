@@ -5,7 +5,7 @@ import { useRoles, useSchemas, useTables, useTablespaces } from "../../lib/catal
 import type { Lookup } from "../../lib/catalog";
 import { PARTITION_STRATEGIES } from "../../lib/types";
 import type { PartitionStrategy, QualifiedName } from "../../lib/types";
-import { optionErrors, useTableDesigner } from "../../stores/tableDesigner";
+import { optionErrors, rulesOf, useTableDesigner } from "../../stores/tableDesigner";
 import { ColumnPickerDialog } from "./ColumnPickerDialog";
 
 /** Names from a lookup, plus `current` when it isn't among them (yet). */
@@ -31,6 +31,48 @@ function Row({ label, htmlFor, error, note, children }: { label: string; htmlFor
 
 const REWRITE_NOTE = "Changing this on an existing table rewrites it and locks it while that runs.";
 
+const REBUILD_NOTE = "Set when the table is created. Changing it needs the table rebuilt, which huxdb can't do yet.";
+
+/** SQLite's Options tab: WITHOUT ROWID and STRICT, and what the design doesn't hold. */
+export function SqliteOptionsForm({ id }: { id: string }) {
+  const designer = useTableDesigner((s) => s.designers[id]);
+  const setOptions = useTableDesigner((s) => s.setOptions);
+  if (!designer) return null;
+  const { options, unmodeled } = designer.edited;
+  const isNew = designer.original === null;
+  const errors = designer.showErrors ? optionErrors(designer.edited, rulesOf(designer)) : {};
+  const check = (key: "withoutRowid" | "strict", label: string, note: string) => (
+    <Row label={label} htmlFor={`opt-${key}`} error={errors[key]} note={isNew ? note : REBUILD_NOTE}>
+      <input
+        id={`opt-${key}`}
+        type="checkbox"
+        className="checkbox checkbox-sm mt-1"
+        checked={options[key]}
+        disabled={!isNew}
+        onChange={(e) => setOptions(id, { [key]: e.target.checked })}
+      />
+    </Row>
+  );
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <div className="grid max-w-3xl grid-cols-[10rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3 p-4 text-sm">
+        {check("withoutRowid", "Without Rowid", "Stores rows by their primary key instead of a rowid; the table needs a primary key.")}
+        {check("strict", "Strict", "Holds each field to its type: INT, INTEGER, REAL, TEXT, BLOB or ANY.")}
+        {unmodeled.length > 0 && (
+          <Row label="Not shown here">
+            <ul className="list-disc pl-4 text-xs text-base-content/70">
+              {unmodeled.map((u) => (
+                <li key={u}>{u}</li>
+              ))}
+            </ul>
+            <span className="text-xs text-base-content/50">The table keeps these; the designer doesn't edit them.</span>
+          </Row>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The Options tab: storage, ownership, inheritance and partitioning, as a form like Navicat's. */
 export function OptionsForm({ id }: { id: string }) {
   const designer = useTableDesigner((s) => s.designers[id]);
@@ -43,7 +85,7 @@ export function OptionsForm({ id }: { id: string }) {
 
   const { options } = designer.edited;
   const isNew = designer.original === null;
-  const errors = designer.showErrors ? optionErrors(designer.edited) : {};
+  const errors = designer.showErrors ? optionErrors(designer.edited, rulesOf(designer)) : {};
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">

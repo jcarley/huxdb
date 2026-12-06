@@ -8,6 +8,7 @@ import { nodeKey } from "./explorer";
 import { sameSource } from "../lib/queryFiles";
 import type { QuerySource } from "../lib/queryFiles";
 import type { SavedDiagram } from "../lib/types";
+import type { TableDesignerTab } from "../lib/engines";
 import { isDataDirty, useDataEditor } from "./dataEditor";
 import { isDiagramDirty, useDiagrams } from "./diagram";
 import { isQueryDirty, useQueryEditor } from "./queryEditor";
@@ -47,7 +48,8 @@ interface TabsState {
 
   /** Opens (or focuses) the designer for the named table or view, or a new one when `name` is null. */
   openDesigner: (kind: DesignerKind, ref: SchemaRef, name: string | null) => void;
-  openTableDesigner: (ref: SchemaRef, table: string | null) => void;
+  /** Opens a table's designer, or focuses it, on `subTab` if given. */
+  openTableDesigner: (ref: SchemaRef, table: string | null, subTab?: TableDesignerTab) => void;
   openViewDesigner: (ref: SchemaRef, view: string | null) => void;
   openDataEditor: (ref: SchemaRef, table: string) => void;
   /** Opens a new query tab. */
@@ -154,7 +156,11 @@ export const useTabs = create<TabsState>((set, get) => ({
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   },
 
-  openTableDesigner: (ref, table) => get().openDesigner("table", ref, table),
+  openTableDesigner: (ref, table, subTab) => {
+    get().openDesigner("table", ref, table);
+    const id = get().activeId;
+    if (subTab && id) useTableDesigner.getState().setSubTab(id, subTab);
+  },
   openViewDesigner: (ref, view) => get().openDesigner("view", ref, view),
   openDataEditor: (ref, table) => get().openDesigner("data", ref, table),
 

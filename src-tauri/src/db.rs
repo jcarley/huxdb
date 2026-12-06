@@ -34,11 +34,6 @@ pub enum ConnectOptions {
     Sqlite(ConnectionConfig),
 }
 
-/// The error for a feature SQLite connections don't have yet.
-pub fn not_yet() -> String {
-    "Not yet available for SQLite.".into()
-}
-
 /// The error for a PostgreSQL feature SQLite has no counterpart of; the UI
 /// that would call it is hidden for SQLite.
 pub fn not_in_sqlite(what: &str) -> String {

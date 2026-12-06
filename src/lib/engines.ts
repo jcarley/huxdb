@@ -18,6 +18,33 @@ export type ViewDesignerSection = "definition" | "advanced" | "comment" | "sql";
 /** A CodeMirror `lang-sql` dialect, mapped to the object in `components/sqlDialect.ts`. */
 export type SqlDialectName = "postgresql" | "sqlite";
 
+/** How the table designer's fields and objects work on an engine. */
+export interface TableDesignerRules {
+  /** A field needs a declared type (SQLite allows none). */
+  typeRequired: boolean;
+  /** Primary key fields are always NOT NULL (in SQLite only a rowid alias is). */
+  keysNotNull: boolean;
+  /** Identity fields (PostgreSQL). */
+  identity: boolean;
+  /** COLLATE and AUTOINCREMENT on fields, STRICT types (SQLite). */
+  sqliteFields: boolean;
+  /** Fields and objects take comments. */
+  comments: boolean;
+  /** Index and constraint names share one namespace, so each must be unique, and an
+   * existing one keeps its name (PostgreSQL). SQLite's constraints may be unnamed. */
+  namedConstraints: boolean;
+  /** Indexes need a name (SQLite picks none). */
+  indexNameRequired: boolean;
+  /** A foreign key may name no referenced fields, meaning the referenced table's primary key. */
+  refKeyByDefault: boolean;
+  /** Triggers carry their statements (SQLite) instead of calling a function, and have one event. */
+  triggerBody: boolean;
+  /** Names compare ignoring ASCII case. */
+  ignoreCase: boolean;
+  /** Grid columns hidden per object tab, by column id. */
+  hiddenColumns: Partial<Record<ObjectKind, readonly string[]>>;
+}
+
 export interface EngineCapabilities {
   /** For the connection dialog's title and engine picker. */
   label: string;
@@ -40,6 +67,7 @@ export interface EngineCapabilities {
   countsRows: boolean;
   /** The table designer's sub-tabs, in order. */
   tableDesignerTabs: readonly TableDesignerTab[];
+  tableDesigner: TableDesignerRules;
   /** The view designer's sub-tabs, in order. */
   viewDesignerSections: readonly ViewDesignerSection[];
   /** The view designer edits a column list (`CREATE VIEW v (a, b) AS …`) beside the query. */
@@ -61,6 +89,19 @@ const POSTGRES: EngineCapabilities = {
   textMatchNote: null,
   countsRows: false,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "excludes", "triggers", "rules", "options", "comment", "sql"],
+  tableDesigner: {
+    typeRequired: true,
+    keysNotNull: true,
+    identity: true,
+    sqliteFields: false,
+    comments: true,
+    namedConstraints: true,
+    indexNameRequired: false,
+    refKeyByDefault: false,
+    triggerBody: false,
+    ignoreCase: false,
+    hiddenColumns: { triggers: ["body"] },
+  },
   viewDesignerSections: ["definition", "advanced", "comment", "sql"],
   viewColumnList: false,
   dialect: "postgresql",
@@ -70,8 +111,6 @@ const POSTGRES: EngineCapabilities = {
 /** STRICT tables' types first, then the affinity names other tools write. */
 export const SQLITE_TYPES: readonly string[] = ["INTEGER", "TEXT", "REAL", "BLOB", "ANY", "INT", "NUMERIC", "BOOLEAN", "DATE", "DATETIME", "VARCHAR"];
 
-// The table designer isn't built for SQLite until its later phases; its tabs
-// here are what those phases plan.
 const SQLITE: EngineCapabilities = {
   label: "SQLite",
   schemaLevel: false,
@@ -79,12 +118,30 @@ const SQLITE: EngineCapabilities = {
   treeGroups: ["tables", "views", "indexes", "triggers"],
   tableColumns: ["rows", "kind", "systemTable"],
   viewColumns: ["systemView"],
-  // The table designer comes with SQLite phases 6 and 7.
-  tabKinds: ["view", "data", "query", "diagram"],
+  tabKinds: ["table", "view", "data", "query", "diagram"],
   stopRollsBackWrites: true,
   textMatchNote: "Ignores case for ASCII letters only (A–Z), as SQLite's LIKE does.",
   countsRows: true,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "triggers", "options", "sql"],
+  tableDesigner: {
+    typeRequired: false,
+    keysNotNull: false,
+    identity: false,
+    sqliteFields: true,
+    comments: false,
+    namedConstraints: false,
+    indexNameRequired: true,
+    refKeyByDefault: true,
+    triggerBody: true,
+    ignoreCase: true,
+    hiddenColumns: {
+      indexes: ["method", "comment"],
+      foreignKeys: ["refSchema", "comment"],
+      uniques: ["comment"],
+      checks: ["noInherit", "comment"],
+      triggers: ["forEachRow", "eventTruncate", "function", "arguments", "enabled", "comment"],
+    },
+  },
   viewDesignerSections: ["definition", "sql"],
   viewColumnList: true,
   dialect: "sqlite",

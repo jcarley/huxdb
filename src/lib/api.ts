@@ -111,8 +111,8 @@ export const listTriggerFunctions = (connectionId: string, database: string) =>
   invoke<QualifiedName[]>("list_trigger_functions", { connectionId, database });
 
 /** The statements Save would run; rejects with a validation error. */
-export const previewTableDdl = (original: TableDesign | null, edited: TableDesign) =>
-  invoke<string[]>("preview_table_ddl", { original, edited });
+export const previewTableDdl = (connectionId: string, original: TableDesign | null, edited: TableDesign) =>
+  invoke<string[]>("preview_table_ddl", { connectionId, original, edited });
 
 /** Creates or alters the table in one transaction; resolves to the table as reloaded. */
 export const saveTableDesign = (connectionId: string, database: string, original: TableDesign | null, edited: TableDesign) =>

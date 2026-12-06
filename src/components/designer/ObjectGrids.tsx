@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { Ellipsis, Lock } from "lucide-react";
@@ -19,7 +19,7 @@ import type {
   TriggerTiming,
   UniqueDesign,
 } from "../../lib/types";
-import { objectErrors, useTableDesigner } from "../../stores/tableDesigner";
+import { objectErrors, rulesOf, useTableDesigner } from "../../stores/tableDesigner";
 import type { ObjectKind, ObjectOf } from "../../stores/tableDesigner";
 import { Modal } from "../Modal";
 import { SqlEditor } from "../SqlEditor";
@@ -39,7 +39,7 @@ function useObject<K extends ObjectKind>(kind: K, row: number, field?: string) {
   const value = useTableDesigner((s) => s.designers[id]?.edited[kind][row]) as ObjectOf[K] | undefined;
   const error = useTableDesigner((s) => {
     const d = s.designers[id];
-    return d?.showErrors && field ? objectErrors(d.edited, kind, row)[field] : undefined;
+    return d?.showErrors && field ? objectErrors(d.edited, kind, row, rulesOf(d))[field] : undefined;
   });
   const update = (patch: Partial<ObjectOf[K]>) => useTableDesigner.getState().updateObject(id, kind, row, patch);
   // Constraint triggers, triggers with transition tables and unparsed rules can't be edited.
@@ -137,7 +137,7 @@ function PickerCell({ text, error, title, open, disabled, children }: { text: st
 }
 
 const keysText = (keys: IndexColumn[]) => keys.map((k) => (k.descending ? `${k.column} DESC` : k.column)).join(", ");
-const asKeys = (names: string[]): IndexColumn[] => names.map((column) => ({ column, descending: false }));
+const asKeys = (names: string[]): IndexColumn[] => names.map((column) => ({ column, descending: false, collation: null }));
 
 function IndexFieldsCell({ row }: { row: number }) {
   const { value, error, update } = useObject("indexes", row, "columns");
@@ -153,7 +153,16 @@ function IndexFieldsCell({ row }: { row: number }) {
           value={value.columns}
           withOrder
           withExpressions
-          onSave={(keys) => update({ columns: keys.map((k) => ({ column: k.column, descending: !!k.descending })) })}
+          onSave={(keys) =>
+            update({
+              // A key's collation (SQLite) stays with its field.
+              columns: keys.map((k) => ({
+                column: k.column,
+                descending: !!k.descending,
+                collation: value.columns.find((c) => c.column === k.column)?.collation ?? null,
+              })),
+            })
+          }
           onClose={() => setOpen(false)}
         />
       )}
@@ -445,6 +454,26 @@ function SqlEditDialog({ title, value, onSave, onClose }: { title: string; value
   );
 }
 
+/** A SQLite trigger's statements: the first line in the grid, the full text in the SQL dialog. */
+function TriggerBodyCell({ row }: { row: number }) {
+  const { value, error, update, readOnly } = useObject("triggers", row, "body");
+  const [open, setOpen] = useState(false);
+  if (!value) return null;
+  const text = readOnly ? (value.definition ?? "") : (value.body ?? "");
+  return (
+    <PickerCell text={text.split("\n")[0]} error={error} title="Edit the statements" disabled={readOnly} open={() => setOpen(true)}>
+      {open && (
+        <SqlEditDialog
+          title={`Trigger Statements (${value.name || "new trigger"})`}
+          value={value.body ?? ""}
+          onSave={(body) => update({ body: body.trim() ? body : null })}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </PickerCell>
+  );
+}
+
 /** A rule's commands: the first line in the grid, the full text in the SQL dialog. */
 function RuleActionsCell({ row }: { row: number }) {
   const { value, error, update, readOnly } = useObject("rules", row, "actions");
@@ -552,6 +581,7 @@ const TRIGGER_COLUMNS = triggerHelper.columns([
     cell: (c) => <TextCell kind="triggers" row={c.row.index} field="when" mono placeholder="e.g. new.price <> old.price" />,
   }),
   triggerHelper.display({ id: "function", header: "Function", cell: (c) => <TriggerFunctionCell row={c.row.index} /> }),
+  triggerHelper.display({ id: "body", header: "Statements", cell: (c) => <TriggerBodyCell row={c.row.index} /> }),
   triggerHelper.display({
     id: "arguments",
     header: "Arguments",
@@ -606,6 +636,7 @@ const WIDTHS: Record<string, number> = {
   instead: 80,
   condition: 220,
   actions: 360,
+  body: 360,
 };
 
 const CENTERED = new Set(["unique", "noInherit", "instead", "forEachRow", "eventInsert", "eventUpdate", "eventDelete", "eventTruncate"]);
@@ -618,9 +649,12 @@ interface ObjectGridProps<T> {
   emptyText: string;
 }
 
-function ObjectGrid<T>({ id, kind, rows, columns, emptyText }: ObjectGridProps<T>) {
+function ObjectGrid<T>({ id, kind, rows, columns: all, emptyText }: ObjectGridProps<T>) {
   const selected = useTableDesigner((s) => s.designers[id]?.selectedObjects[kind] ?? null);
   const selectObject = useTableDesigner((s) => s.selectObject);
+  const hidden = useTableDesigner((s) => (s.designers[id] ? rulesOf(s.designers[id]).hiddenColumns[kind] : undefined));
+  // The engine's columns: `hidden` is a constant per engine, so this is computed once.
+  const columns = useMemo(() => (hidden ? all.filter((c) => !hidden.includes(c.id ?? "")) : all), [all, hidden]);
   const table = useTable({ features, columns, data: rows as unknown as IndexDesign[] });
 
   return (

@@ -6,6 +6,8 @@ mod model;
 mod postgres;
 mod view;
 mod view_postgres;
+mod sqlite;
+mod sqlite_create;
 mod view_sqlite;
 
 use model::TableDesign;
@@ -29,7 +31,7 @@ pub async fn load_table_design(
 ) -> Result<TableDesign, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::load_table_design(&pool, &schema, &table).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::load_table_design(&pool, &schema, &table).await,
     }
 }
 
@@ -45,7 +47,7 @@ pub async fn list_table_columns(
 ) -> Result<Vec<String>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_columns(&pool, &schema, &table).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::list_columns(&pool, &schema, &table).await,
     }
 }
 
@@ -91,19 +93,37 @@ pub async fn list_trigger_functions(
     }
 }
 
-/// Normalizes and validates both designs; the original is only normalized,
-/// since it came from the server.
-fn prepare(original: Option<TableDesign>, edited: TableDesign) -> Result<(Option<TableDesign>, TableDesign), String> {
-    let edited = edited.normalized();
-    edited.validate()?;
-    Ok((original.map(|o| o.normalized()), edited))
+/// Normalizes and validates both designs by the engine's rules; the original is only
+/// normalized, since it came from the server.
+fn prepare(engine: Engine, original: Option<TableDesign>, edited: TableDesign) -> Result<(Option<TableDesign>, TableDesign), String> {
+    match engine {
+        Engine::Postgres => {
+            let edited = edited.normalized();
+            edited.validate()?;
+            Ok((original.map(|o| o.normalized()), edited))
+        }
+        Engine::Sqlite => {
+            let edited = edited.normalized_sqlite();
+            sqlite::validate(&edited)?;
+            Ok((original.map(|o| o.normalized_sqlite()), edited))
+        }
+    }
 }
 
 /// The statements Save would run, for the SQL Preview tab.
 #[tauri::command]
-pub fn preview_table_ddl(original: Option<TableDesign>, edited: TableDesign) -> Result<Vec<String>, String> {
-    let (original, edited) = prepare(original, edited)?;
-    Ok(postgres::generate_table_ddl(original.as_ref(), &edited))
+pub fn preview_table_ddl(
+    store: State<'_, ConnectionStore>,
+    connection_id: String,
+    original: Option<TableDesign>,
+    edited: TableDesign,
+) -> Result<Vec<String>, String> {
+    let engine = store.get(&connection_id).ok_or("Connection not found.")?.engine;
+    let (original, edited) = prepare(engine, original, edited)?;
+    Ok(match engine {
+        Engine::Postgres => postgres::generate_table_ddl(original.as_ref(), &edited),
+        Engine::Sqlite => sqlite::generate_table_ddl(original.as_ref(), &edited)?.preview(),
+    })
 }
 
 /// Creates or alters the table in one transaction and returns it as reloaded.
@@ -116,10 +136,11 @@ pub async fn save_table_design(
     original: Option<TableDesign>,
     edited: TableDesign,
 ) -> Result<TableDesign, String> {
-    let (original, edited) = prepare(original, edited)?;
+    let engine = store.get(&connection_id).ok_or("Connection not found.")?.engine;
+    let (original, edited) = prepare(engine, original, edited)?;
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::save_table_design(&pool, original.as_ref(), &edited).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::save_table_design(&pool, original.as_ref(), &edited).await,
     }
 }
 

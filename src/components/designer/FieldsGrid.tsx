@@ -4,7 +4,7 @@ import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-tab
 import { KeyRound } from "lucide-react";
 import type { ColumnDesign, Identity } from "../../lib/types";
 import { useCapabilities } from "../../stores/connections";
-import { columnErrors, useTableDesigner } from "../../stores/tableDesigner";
+import { columnErrors, rulesOf, useTableDesigner } from "../../stores/tableDesigner";
 import type { Designer } from "../../stores/tableDesigner";
 import { DesignerId } from "./context";
 
@@ -30,7 +30,7 @@ function useCell<K extends keyof ColumnDesign>(row: number, field: K) {
   const error = useTableDesigner((s) => {
     const d = s.designers[id];
     if (!d?.showErrors || !d.edited.columns[row]) return undefined;
-    return (columnErrors(d.edited.columns, row) as Record<string, string | undefined>)[field];
+    return (columnErrors(d.edited, row, rulesOf(d)) as Record<string, string | undefined>)[field];
   });
   const update = (patch: Partial<ColumnDesign>) => useTableDesigner.getState().updateColumn(id, row, patch);
   return { id, value, error, update };
@@ -74,8 +74,11 @@ function NumberCell({ row, field }: { row: number; field: "length" | "scale" }) 
 }
 
 function NotNullCell({ row }: { row: number }) {
-  const { value, update } = useCell(row, "notNull");
-  const forced = useCell(row, "keyOrder").value !== null || useCell(row, "identity").value !== null;
+  const { id, value, update } = useCell(row, "notNull");
+  const keysNotNull = useTableDesigner((s) => (s.designers[id] ? rulesOf(s.designers[id]).keysNotNull : true));
+  const inKey = useCell(row, "keyOrder").value !== null;
+  const identity = useCell(row, "identity").value !== null;
+  const forced = (keysNotNull && inKey) || identity;
   return (
     <div className="flex justify-center">
       <input
@@ -188,6 +191,86 @@ export function FieldsGrid({ id, designer }: { id: string; designer: Designer })
 
 /** The selected field's details under the grid, like Navicat's lower panel. */
 function FieldProperties({ id, row, column }: { id: string; row: number; column: ColumnDesign }) {
+  const rules = useTableDesigner((s) => (s.designers[id] ? rulesOf(s.designers[id]) : null));
+  if (rules?.sqliteFields) return <SqliteFieldProperties id={id} row={row} column={column} />;
+  return <PgFieldProperties id={id} row={row} column={column} />;
+}
+
+/** SQLite's field details: default, collation and AUTOINCREMENT; no comments or identities. */
+function SqliteFieldProperties({ id, row, column }: { id: string; row: number; column: ColumnDesign }) {
+  const updateColumn = useTableDesigner((s) => s.updateColumn);
+  const autoincrementError = useTableDesigner((s) => {
+    const d = s.designers[id];
+    return d?.showErrors && d.edited.columns[row] ? columnErrors(d.edited, row, rulesOf(d)).autoincrement : undefined;
+  });
+  const input = "input input-sm w-full font-mono";
+  const text = { spellCheck: false, autoCapitalize: "off", autoCorrect: "off" } as const;
+  return (
+    <div className="grid grid-cols-[auto_minmax(0,28rem)] items-center gap-x-3 gap-y-2 border-t border-base-300 bg-base-200/40 p-3 text-sm">
+      {column.generated !== null ? (
+        <>
+          <label className="text-base-content/70">Generated</label>
+          <input
+            className={input}
+            value={`${column.generated} (${column.generatedStored ? "STORED" : "VIRTUAL"})`}
+            readOnly
+            title="Editing generated expressions comes later."
+          />
+        </>
+      ) : (
+        <>
+          <label className="text-base-content/70" htmlFor="field-default">
+            Default
+          </label>
+          <input
+            id="field-default"
+            className={input}
+            value={column.default ?? ""}
+            placeholder="A value or expression, e.g. 0, 'text', CURRENT_TIMESTAMP, (random())"
+            {...text}
+            onChange={(e) => updateColumn(id, row, { default: e.target.value || null })}
+          />
+        </>
+      )}
+      <label className="text-base-content/70" htmlFor="field-collation">
+        Collation
+      </label>
+      <input
+        id="field-collation"
+        className="input input-sm w-48 font-mono"
+        list="huxdb-sqlite-collations"
+        value={column.collation ?? ""}
+        placeholder="BINARY"
+        {...text}
+        onChange={(e) => updateColumn(id, row, { collation: e.target.value || null })}
+      />
+      <datalist id="huxdb-sqlite-collations">
+        <option value="BINARY" />
+        <option value="NOCASE" />
+        <option value="RTRIM" />
+      </datalist>
+      <label className="text-base-content/70" htmlFor="field-autoincrement">
+        Auto Increment
+      </label>
+      <div className="flex flex-col gap-1">
+        <label className="flex items-center gap-2">
+          <input
+            id="field-autoincrement"
+            type="checkbox"
+            className="checkbox checkbox-sm"
+            checked={column.autoincrement}
+            onChange={(e) => updateColumn(id, row, { autoincrement: e.target.checked })}
+          />
+          <span className="text-xs text-base-content/60">Never reuses a rowid, even one deleted; needs an INTEGER field that is the whole primary key.</span>
+        </label>
+        {autoincrementError && <span className="text-xs text-error">{autoincrementError}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** PostgreSQL's field details: default or identity, generated expression, comment. */
+function PgFieldProperties({ id, row, column }: { id: string; row: number; column: ColumnDesign }) {
   const updateColumn = useTableDesigner((s) => s.updateColumn);
   const isGenerated = column.generated !== null;
 
