@@ -9,12 +9,15 @@ mod model;
 mod sql;
 mod postgres;
 pub(crate) mod session_postgres;
+pub(crate) mod session_sqlite;
+mod sqlite;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use model::{DataPage, DataSpec, EditBatch};
 use session_postgres::HeldSession;
+use session_sqlite::SqliteSession;
 use tauri::State;
 
 use crate::connections::store::ConnectionStore;
@@ -25,24 +28,31 @@ use crate::explorer::sessions::SessionManager;
 #[derive(Clone)]
 enum EditorSession {
     Pg(Arc<HeldSession>),
+    Sqlite(Arc<SqliteSession>),
 }
 
 impl EditorSession {
     fn connection_id(&self) -> &str {
         match self {
             EditorSession::Pg(session) => &session.connection_id,
+            EditorSession::Sqlite(session) => &session.connection_id,
         }
     }
 
     async fn end(&self, commit: bool) -> Result<(), String> {
         match self {
             EditorSession::Pg(session) => session.end(commit).await,
+            EditorSession::Sqlite(session) => session.end(commit).await,
         }
     }
 
     async fn cancel(&self, db: &Db) -> Result<(), String> {
         match (self, db) {
             (EditorSession::Pg(session), Db::Pg(pool)) => session.cancel(pool).await,
+            (EditorSession::Sqlite(session), _) => {
+                session.cancel();
+                Ok(())
+            }
             // A profile's engine can't change, so its tabs' sessions match its pool.
             (EditorSession::Pg(_), Db::Sqlite(_)) => Ok(()),
         }
@@ -64,6 +74,19 @@ impl EditorSessions {
             .or_insert_with(|| EditorSession::Pg(Arc::new(HeldSession::new(connection_id))));
         match session {
             EditorSession::Pg(session) => session.clone(),
+            EditorSession::Sqlite(_) => unreachable!("a profile's engine can't change"),
+        }
+    }
+
+    /// The tab's SQLite session, made on first use.
+    fn sqlite(&self, tab_id: &str, connection_id: &str) -> Arc<SqliteSession> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .entry(tab_id.to_string())
+            .or_insert_with(|| EditorSession::Sqlite(Arc::new(SqliteSession::new(connection_id))));
+        match session {
+            EditorSession::Sqlite(session) => session.clone(),
+            EditorSession::Pg(_) => unreachable!("a profile's engine can't change"),
         }
     }
 
@@ -105,7 +128,7 @@ pub async fn session_begin(
 ) -> Result<(), String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => editors.pg(&tab_id, &connection_id).begin(&pool).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => editors.sqlite(&tab_id, &connection_id).begin(&pool).await,
     }
 }
 
@@ -178,7 +201,11 @@ pub async fn data_fetch_page(
             let mut lease = session.lease(&pool).await?;
             postgres::fetch_page(&mut lease, &target.schema, &target.table, &spec, range.offset, range.limit).await
         }
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => {
+            let session = editors.sqlite(&tab_id, &target.connection_id);
+            let mut lease = session.lease(&pool).await?;
+            sqlite::fetch_page(&mut lease, &target.schema, &target.table, &spec, range.offset, range.limit).await
+        }
     }
 }
 
@@ -198,7 +225,11 @@ pub async fn data_count(
             let mut lease = session.lease(&pool).await?;
             postgres::count_rows(&mut lease, &target.schema, &target.table, &spec).await
         }
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => {
+            let session = editors.sqlite(&tab_id, &target.connection_id);
+            let mut lease = session.lease(&pool).await?;
+            sqlite::count_rows(&mut lease, &target.schema, &target.table, &spec).await
+        }
     }
 }
 
@@ -218,6 +249,10 @@ pub async fn data_apply(
             let mut lease = session.lease(&pool).await?;
             postgres::apply_edits(&mut lease, &target.schema, &target.table, &batch).await
         }
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => {
+            let session = editors.sqlite(&tab_id, &target.connection_id);
+            let mut lease = session.lease(&pool).await?;
+            sqlite::apply_edits(&mut lease, &target.schema, &target.table, &batch).await
+        }
     }
 }

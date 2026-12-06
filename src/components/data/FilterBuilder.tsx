@@ -3,9 +3,12 @@ import { Plus, X } from "lucide-react";
 import { isComplete, isFilled, newCondition, newGroup, operatorsFor, operatorsForAny, removeNode, sameFilter, updateNode, valueKind, withColumn, withOperator } from "../../lib/filterTree";
 import type { Operator } from "../../lib/filterTree";
 import type { DataColumn, FilterCondition, FilterCustom, FilterGroup, FilterNode } from "../../lib/types";
+import { useCapabilities } from "../../stores/connections";
 import { pendingCount, specLocked, useDataEditor } from "../../stores/dataEditor";
 
 interface Builder {
+  /** For the text matching operators' tooltip. */
+  textMatchNote: string | null;
   columns: DataColumn[];
   edit: (id: string, change: (node: FilterNode) => FilterNode) => void;
   remove: (id: string) => void;
@@ -14,17 +17,23 @@ interface Builder {
 
 /** The docked filter pane: a tree of conditions and bracket groups, edited as a
  * draft until Apply. Subscribes to the draft alone, so typing leaves the grid be. */
+/** Operators that match text with LIKE. */
+const TEXT_MATCHES = new Set<string>(["contains", "begins-with", "ends-with"]);
+
 export function FilterBuilder({ id }: { id: string }) {
   const draft = useDataEditor((s) => s.editors[id]?.filterDraft);
   const applied = useDataEditor((s) => s.editors[id]?.spec.filter ?? null);
   const columns = useDataEditor((s) => s.editors[id]?.source?.columns);
   const locked = useDataEditor((s) => specLocked(s.editors[id]));
   const pending = useDataEditor((s) => !!s.editors[id] && pendingCount(s.editors[id]) > 0);
+  const connectionId = useDataEditor((s) => s.editors[id]?.tab.connectionId);
+  const { textMatchNote } = useCapabilities(connectionId ?? "");
   if (!draft || !columns) return null;
 
   const store = useDataEditor.getState();
   const builder: Builder = {
     columns,
+    textMatchNote,
     edit: (node, change) => store.setDraft(id, (d) => updateNode(d, node, change)),
     remove: (node) => store.setDraft(id, (d) => removeNode(d, node)),
     apply: () => store.applyDraft(id),
@@ -162,6 +171,7 @@ function ConditionRow({ node, builder }: { node: FilterCondition | FilterCustom;
       <select
         className="select select-xs w-28 shrink-0"
         aria-label="Operator"
+        title={node.kind === "condition" && TEXT_MATCHES.has(node.op) ? (builder.textMatchNote ?? undefined) : undefined}
         value={node.kind === "custom" ? "custom" : node.op}
         onChange={(e) => setOperator(e.target.value as Operator)}
       >

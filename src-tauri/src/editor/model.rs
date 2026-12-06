@@ -23,6 +23,12 @@ pub struct DataColumn {
     pub filter_type: String,
     /// Its base type is a string type, so a value can be the empty string.
     pub text_like: bool,
+    /// SQLite: no type affinity (no declared type, or BLOB), so SQLite converts
+    /// nothing; a bound text value would never equal a stored number. Keys and
+    /// equality compare such a column as text, and edits store a value that
+    /// reads back as itself as a number. Always false for PostgreSQL.
+    #[serde(skip)]
+    pub untyped: bool,
 }
 
 /// The table's columns and primary key, reloaded with every page.
@@ -34,6 +40,13 @@ pub struct DataSource {
     pub primary_key: Vec<String>,
     /// Why the whole table is read-only (no primary key), if so.
     pub read_only: Option<String>,
+    /// SQLite: rows are found by their rowid, under this name (`rowid`, or
+    /// `_rowid_` / `oid` if a column is called `rowid`); each row's value comes
+    /// in [`DataPage::row_ids`]. Set for a table without a primary key, where
+    /// `primary_key` is then that one name, which isn't among `columns`, and
+    /// for a rowid table whose primary key may hold NULL, where `primary_key`
+    /// keeps its columns for display and sorting.
+    pub row_id: Option<String>,
 }
 
 /// A page of rows, every value as text (`None` for NULL), in column order.
@@ -42,6 +55,8 @@ pub struct DataSource {
 pub struct DataPage {
     pub source: DataSource,
     pub rows: Vec<Vec<Option<String>>>,
+    /// Each row's rowid, when `source.row_id` is set.
+    pub row_ids: Option<Vec<String>>,
 }
 
 /// How a [`FilterNode::Group`] joins its children.

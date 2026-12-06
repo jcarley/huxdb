@@ -222,6 +222,8 @@ fn skip_dollar_quote(b: &[u8], i: usize, tag: &[u8]) -> usize {
 pub fn split(sql: &str, dialect: Dialect) -> Vec<Statement> {
     match dialect {
         Dialect::Postgres => split_postgres(sql),
+        // SQLite's own rules (brackets, backticks, trigger bodies) come with its query editor (SQLite phase 3).
+        Dialect::Sqlite => split_postgres(sql),
     }
 }
 

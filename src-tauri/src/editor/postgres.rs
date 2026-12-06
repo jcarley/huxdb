@@ -111,9 +111,10 @@ pub async fn load_source(conn: &mut PgConnection, schema: &str, table: &str) -> 
             comparable,
             filter_type,
             text_like,
+            untyped: false,
         })
         .collect();
-    Ok(DataSource { columns, primary_key, read_only })
+    Ok(DataSource { columns, primary_key, read_only, row_id: None })
 }
 /// The table's shape and one page of its rows. Runs in a read-only scope that
 /// is always rolled back.
@@ -150,7 +151,7 @@ async fn read_page(conn: &mut PgConnection, schema: &str, table: &str, spec: &Da
         .iter()
         .map(|row| (0..width).map(|i| row.try_get::<Option<String>, _>(i).ok().flatten()).collect())
         .collect();
-    Ok(DataPage { source, rows })
+    Ok(DataPage { source, rows, row_ids: None })
 }
 
 /// The exact number of rows the spec selects, or `None` if counting takes

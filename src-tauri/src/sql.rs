@@ -6,6 +6,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
     Postgres,
+    Sqlite,
 }
 
 /// Quotes an identifier, always, so case and special characters survive.

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { activeChildren, describeNode, isActive, sameFilter } from "../../lib/filterTree";
+import { useCapabilities } from "../../stores/connections";
 import { PAGE_SIZES, pendingCount, specLocked, useDataEditor } from "../../stores/dataEditor";
 import { DEFAULT_FONT_SIZE, FONT_SIZES, useDataGridPrefs } from "../../stores/dataGridPrefs";
 import type { DataEditor as Editor } from "../../stores/dataEditor";
@@ -262,6 +263,9 @@ function ActionBar({ id, editor }: { id: string; editor: Editor }) {
   const pending = pendingCount(editor) > 0;
   // A query is running: loading, committing or counting.
   const stoppable = editor.busy === "load" || editor.busy === "apply" || editor.counting;
+  const { stopRollsBackWrites } = useCapabilities(editor.tab.connectionId);
+  const stopLabel =
+    stopRollsBackWrites && editor.inTransaction && editor.busy === "apply" ? "Stop (rolls back the whole open transaction)" : "Stop";
 
   return (
     <div className="flex items-center gap-0.5">
@@ -271,7 +275,7 @@ function ActionBar({ id, editor }: { id: string; editor: Editor }) {
       <BarButton icon={X} label="Cancel Changes" disabled={busy || !pending} onClick={() => store.cancelEdits(id)} />
       <BarButton icon={Undo2} label="Rollback Transaction" disabled={busy || !editor.inTransaction} onClick={() => void store.endTransaction(id, false)} />
       <BarButton icon={RefreshCw} label={pending ? "Commit or cancel your changes to refresh" : "Refresh"} disabled={busy || pending} onClick={() => void store.load(id, undefined, true)} />
-      <BarButton icon={CircleStop} label="Stop" disabled={!stoppable} onClick={() => store.stop(id)} />
+      <BarButton icon={CircleStop} label={stopLabel} disabled={!stoppable} onClick={() => store.stop(id)} />
     </div>
   );
 }

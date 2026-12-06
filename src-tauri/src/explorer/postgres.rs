@@ -177,6 +177,8 @@ pub async fn completion_catalog(pool: &PgPool) -> Result<CompletionCatalog, Stri
          WHERE p.prokind IN ('f', 'a', 'w', 'p')
            AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype, 'internal'::regtype)
            AND NOT 'internal'::regtype = ANY (p.proargtypes::oid[]::regtype[])
+           -- NULL for a function dropped while this runs.
+           AND pg_get_function_arguments(p.oid) IS NOT NULL
          ORDER BY p.proname, p.pronargs, p.oid",
     )
     .fetch_all(pool)

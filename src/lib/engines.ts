@@ -30,6 +30,10 @@ export interface EngineCapabilities {
   viewColumns: readonly ViewColumnKey[];
   /** Tab kinds built for this engine; any other tab shows "Not yet available" instead of its editor. */
   tabKinds: readonly DesignerKind[];
+  /** Stopping a write inside the data editor's transaction rolls back the whole transaction (SQLite). */
+  stopRollsBackWrites: boolean;
+  /** Said beside the filter's contains / begins with / ends with, if anything. */
+  textMatchNote: string | null;
   /** Whether the tables list asks `tableRowCounts` after it shows, rather than getting rows with the list. */
   countsRows: boolean;
   /** The table designer's sub-tabs, in order. */
@@ -48,6 +52,8 @@ const POSTGRES: EngineCapabilities = {
   tableColumns: ["rows", "oid", "owner", "systemTable", "comment"],
   viewColumns: ["oid", "owner", "systemView", "comment"],
   tabKinds: ["table", "view", "data", "query", "diagram"],
+  stopRollsBackWrites: false,
+  textMatchNote: null,
   countsRows: false,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "excludes", "triggers", "rules", "options", "comment", "sql"],
   viewDesignerSections: ["definition", "advanced", "comment", "sql"],
@@ -66,8 +72,10 @@ const SQLITE: EngineCapabilities = {
   treeGroups: ["tables", "views", "indexes", "triggers"],
   tableColumns: ["rows", "kind", "systemTable"],
   viewColumns: ["systemView"],
-  // Each comes with its SQLite phase (2 to 7).
-  tabKinds: [],
+  // The rest come with their SQLite phases (3 to 7).
+  tabKinds: ["data"],
+  stopRollsBackWrites: true,
+  textMatchNote: "Ignores case for ASCII letters only (A–Z), as SQLite's LIKE does.",
   countsRows: true,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "triggers", "options", "sql"],
   viewDesignerSections: ["definition", "sql"],

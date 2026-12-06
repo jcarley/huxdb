@@ -1805,6 +1805,7 @@ dependencies = [
  "futures-util",
  "krilla",
  "krilla-svg",
+ "libsqlite3-sys",
  "png",
  "resvg",
  "serde",

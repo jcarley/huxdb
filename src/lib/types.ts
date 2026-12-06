@@ -485,12 +485,16 @@ export interface DataSource {
   primaryKey: string[];
   /** Why the whole table is read-only (no primary key), if so. */
   readOnly: string | null;
+  /** SQLite: the rowid's name when rows are found by it: with no primary key (`primaryKey` is then that name, not a column), or one that may hold NULL. */
+  rowId: string | null;
 }
 
 /** A page of rows, every value as text (null for NULL), in column order. */
 export interface DataPage {
   source: DataSource;
   rows: (string | null)[][];
+  /** Each row's rowid, when `source.rowId` is set. */
+  rowIds: string[] | null;
 }
 
 export type FilterOp =

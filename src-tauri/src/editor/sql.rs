@@ -127,8 +127,8 @@ fn condition_sql(
             if low.is_empty() || high.is_empty() {
                 return Err(format!("The filter on column \"{column}\" needs two values."));
             }
-            let low = placeholder(dialect, binds, Some(low.clone()), &c.filter_type);
-            let high = placeholder(dialect, binds, Some(high.clone()), &c.filter_type);
+            let low = compared(dialect, binds, Some(low.clone()), c);
+            let high = compared(dialect, binds, Some(high.clone()), c);
             return Ok(format!("{name} BETWEEN {low} AND {high}"));
         }
         FilterOp::In => {
@@ -138,7 +138,7 @@ fn condition_sql(
             if items.is_empty() {
                 return Err(format!("The filter on column \"{column}\" has no values."));
             }
-            return Ok(format!("{name} IN ({})", items.join(", ")));
+            return Ok(format!("{} IN ({})", equality_operand(dialect, &name, c), items.join(", ")));
         }
         FilterOp::Eq | FilterOp::Ne | FilterOp::Lt | FilterOp::Le | FilterOp::Gt | FilterOp::Ge => {
             let operator = match op {
@@ -151,13 +151,19 @@ fn condition_sql(
             };
             let c = comparable_column(source, column)?;
             let value = required()?.to_string();
-            return Ok(format!("{name} {operator} {}", placeholder(dialect, binds, Some(value), &c.filter_type)));
+            return Ok(if matches!(op, FilterOp::Eq | FilterOp::Ne) {
+                format!("{} {operator} {}", equality_operand(dialect, &name, c), placeholder(dialect, binds, Some(value), &c.filter_type))
+            } else {
+                format!("{name} {operator} {}", compared(dialect, binds, Some(value), c))
+            });
         }
     };
     // Text matching compares what the grid shows, whatever the column's type.
     let pattern = placeholder(dialect, binds, Some(like_pattern(required()?, before, after)), "text");
     Ok(match dialect {
         Dialect::Postgres => format!("{name}::text ILIKE {pattern}"),
+        // Case-insensitive for ASCII letters only, as SQLite's LIKE is.
+        Dialect::Sqlite => format!("CAST({name} AS TEXT) LIKE {pattern} ESCAPE '\\'"),
     })
 }
 
@@ -192,9 +198,19 @@ fn order_terms(dialect: Dialect, schema: &str, table: &str, source: &DataSource,
     if source.primary_key.is_empty() {
         match dialect {
             Dialect::Postgres => terms.extend([format!("{target}.tableoid"), format!("{target}.ctid")]),
+            // Without a key or a usable rowid name the table is read-only, and
+            // SQLite's scan order is the only order there is.
+            Dialect::Sqlite => {}
         }
     } else {
         terms.extend(source.primary_key.iter().map(|c| format!("{target}.{}", quote_ident(c))));
+    }
+    // A SQLite key that may hold NULL ties; the rowid doesn't. (Without a
+    // key, `primary_key` is already the rowid.)
+    if let Some(row_id) = &source.row_id
+        && !source.primary_key.contains(row_id)
+    {
+        terms.push(format!("{target}.{}", quote_ident(row_id)));
     }
     Ok(terms)
 }
@@ -215,21 +231,38 @@ pub fn select_page_sql(
     let columns: Vec<_> = source
         .columns
         .iter()
-        .map(|c| match dialect {
-            Dialect::Postgres => format!("q.{}::text", quote_ident(&c.name)),
+        .map(|c| {
+            let q = format!("q.{}", quote_ident(&c.name));
+            match dialect {
+                Dialect::Postgres => format!("{q}::text"),
+                // A BLOB shows as its size; it isn't text and is never edited.
+                Dialect::Sqlite => format!("CASE typeof({q}) WHEN 'blob' THEN '(BLOB, ' || length({q}) || ' bytes)' ELSE CAST({q} AS TEXT) END"),
+            }
         })
         .collect();
+    let mut columns = columns;
+    let mut selected = "*".to_string();
+    if let Some(row_id) = &source.row_id {
+        // `*` leaves the rowid out; it comes last, after the table's columns.
+        selected = format!("*, {target}.{}", quote_ident(row_id));
+        columns.push(format!("CAST(q.{} AS TEXT)", quote_ident(row_id)));
+    }
     let mut binds = Vec::new();
     let filter = where_clause(dialect, source, spec, &mut binds)?;
-    let order = order_terms(dialect, schema, table, source, spec)?.join(", ");
-    let sql = format!("SELECT {} FROM (SELECT * FROM {target}{filter} ORDER BY {order} LIMIT {limit} OFFSET {offset}) q", columns.join(", "));
+    let order = order_terms(dialect, schema, table, source, spec)?;
+    let order = if order.is_empty() { String::new() } else { format!(" ORDER BY {}", order.join(", ")) };
+    let sql = format!("SELECT {} FROM (SELECT {selected} FROM {target}{filter}{order} LIMIT {limit} OFFSET {offset}) q", columns.join(", "));
     Ok((sql, binds))
 }
 
 /// `SELECT count(*)` of the rows the spec selects, and its binds.
 pub fn count_sql(dialect: Dialect, schema: &str, table: &str, source: &DataSource, spec: &DataSpec) -> Result<(String, Vec<Option<String>>), String> {
     let mut binds = Vec::new();
-    let filter = where_clause(dialect, source, spec, &mut binds)?;
+    let mut filter = where_clause(dialect, source, spec, &mut binds)?;
+    if dialect == Dialect::Sqlite && filter.is_empty() {
+        // A bare count(*) is one opcode that a progress handler can't stop.
+        filter = " WHERE 1".into();
+    }
     Ok((format!("SELECT count(*) FROM {}{filter}", qualified(schema, table)), binds))
 }
 
@@ -252,7 +285,39 @@ fn placeholder(dialect: Dialect, binds: &mut Vec<Option<String>>, value: Option<
     binds.push(value);
     match dialect {
         Dialect::Postgres => format!("${}::{type_name}", binds.len()),
+        // SQLite converts a bound text value by the column's affinity when it
+        // compares or stores it, so there is nothing to cast to.
+        Dialect::Sqlite => format!("?{}", binds.len()),
     }
+}
+
+/// A value to store in, or order against, column `c`. For SQLite's untyped
+/// columns, text that reads back as itself as an integer or a real becomes
+/// that number (as a numeric column would store it); anything else stays text.
+fn stored(dialect: Dialect, binds: &mut Vec<Option<String>>, value: Option<String>, c: &DataColumn) -> String {
+    let p = placeholder(dialect, binds, value, &c.type_name);
+    if dialect == Dialect::Sqlite && c.untyped {
+        format!(
+            "CASE WHEN CAST(CAST({p} AS INTEGER) AS TEXT) = {p} THEN CAST({p} AS INTEGER) \
+             WHEN CAST(CAST({p} AS REAL) AS TEXT) = {p} THEN CAST({p} AS REAL) ELSE {p} END"
+        )
+    } else {
+        p
+    }
+}
+
+/// A value an ordering filter (`<`, between) compares column `c` with.
+fn compared(dialect: Dialect, binds: &mut Vec<Option<String>>, value: Option<String>, c: &DataColumn) -> String {
+    match dialect {
+        Dialect::Postgres => placeholder(dialect, binds, value, &c.filter_type),
+        Dialect::Sqlite => stored(dialect, binds, value, c),
+    }
+}
+
+/// The column's side of an equality with a bound text value: an untyped
+/// SQLite column is compared as the text the grid shows.
+fn equality_operand(dialect: Dialect, name: &str, c: &DataColumn) -> String {
+    if dialect == Dialect::Sqlite && c.untyped { format!("CAST({name} AS TEXT)") } else { name.to_string() }
 }
 
 /// Turns a batch into statements: deletes, then updates, then inserts (so a
@@ -270,19 +335,27 @@ pub fn build_statements(dialect: Dialect, schema: &str, table: &str, source: &Da
             None => Ok(c),
         }
     };
-    let key_columns: Vec<&DataColumn> = source
-        .primary_key
-        .iter()
-        .map(|k| find_column(source, k))
-        .collect::<Result<_, _>>()?;
+    let key_columns: Vec<&DataColumn> = match &source.row_id {
+        Some(_) => Vec::new(),
+        None => source.primary_key.iter().map(|k| find_column(source, k)).collect::<Result<_, _>>()?,
+    };
     let where_key = |binds: &mut Vec<Option<String>>, key: &[String]| -> Result<String, String> {
+        if let Some(row_id) = &source.row_id {
+            let [value] = key else {
+                return Err("A row's key doesn't match the table's.".into());
+            };
+            return Ok(format!("{} = {}", quote_ident(row_id), placeholder(dialect, binds, Some(value.clone()), "")));
+        }
         if key.len() != key_columns.len() {
             return Err("A row's primary key doesn't match the table's.".into());
         }
         let terms: Vec<_> = key_columns
             .iter()
             .zip(key)
-            .map(|(c, v)| format!("{} = {}", quote_ident(&c.name), placeholder(dialect, binds, Some(v.clone()), &c.type_name)))
+            .map(|(c, v)| {
+                let name = quote_ident(&c.name);
+                format!("{} = {}", equality_operand(dialect, &name, c), placeholder(dialect, binds, Some(v.clone()), &c.type_name))
+            })
             .collect();
         Ok(terms.join(" AND "))
     };
@@ -308,7 +381,7 @@ pub fn build_statements(dialect: Dialect, schema: &str, table: &str, source: &Da
             .iter()
             .map(|v| {
                 let c = column(&v.column)?;
-                Ok(format!("{} = {}", quote_ident(&c.name), placeholder(dialect, &mut binds, v.value.clone(), &c.type_name)))
+                Ok(format!("{} = {}", quote_ident(&c.name), stored(dialect, &mut binds, v.value.clone(), c)))
             })
             .collect::<Result<Vec<_>, String>>()?;
         let sql = format!("UPDATE {target} SET {} WHERE {}", sets.join(", "), where_key(&mut binds, &update.key)?);
@@ -324,7 +397,7 @@ pub fn build_statements(dialect: Dialect, schema: &str, table: &str, source: &Da
                 .iter()
                 .map(|v| {
                     let c = column(&v.column)?;
-                    Ok((quote_ident(&c.name), placeholder(dialect, &mut binds, v.value.clone(), &c.type_name)))
+                    Ok((quote_ident(&c.name), stored(dialect, &mut binds, v.value.clone(), c)))
                 })
                 .collect::<Result<Vec<_>, String>>()?
                 .into_iter()
@@ -353,6 +426,7 @@ pub(crate) mod tests {
             comparable: true,
             filter_type: type_name.split('(').next().unwrap().into(),
             text_like: false,
+            untyped: false,
         }
     }
 
@@ -365,6 +439,7 @@ pub(crate) mod tests {
             ],
             primary_key: vec!["id".into()],
             read_only: None,
+            row_id: None,
         }
     }
 

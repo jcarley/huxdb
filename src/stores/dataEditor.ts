@@ -13,6 +13,7 @@
 
 import { create } from "zustand";
 import * as api from "../lib/api";
+import { describeFailure } from "../lib/dataErrors";
 import { andWith, conditionNode, isComplete, newGroup, removeNode, sameFilter } from "../lib/filterTree";
 import type { DataSource, DataSpec, DataTarget, EditBatch, FilterGroup } from "../lib/types";
 import type { DesignerTab } from "./tabs";
@@ -110,8 +111,10 @@ interface DataEditorState {
 const NEW_ROW = "new:";
 const isNewRow = (key: string) => key.startsWith(NEW_ROW);
 
-/** The loaded rows' keys: each row's primary key values as JSON (its position without a key). */
-const rowKeys = (source: DataSource, rows: Value[][]) => {
+/** The loaded rows' keys: each row's primary key values as JSON (its position without a key). A
+ * table keyed by its rowid (SQLite) has the page's `rowIds` instead of key columns. */
+const rowKeys = (source: DataSource, rows: Value[][], rowIds: string[] | null) => {
+  if (source.rowId && rowIds) return rowIds.map((rowId) => JSON.stringify([rowId]));
   const keyIndexes = source.primaryKey.map((k) => source.columns.findIndex((c) => c.name === k));
   return rows.map((row, i) => (keyIndexes.length === 0 ? `#${i}` : JSON.stringify(keyIndexes.map((k) => row[k]))));
 };
@@ -164,14 +167,19 @@ export const useDataEditor = create<DataEditorState>((set, get) => {
       return d ? { editors: { ...s.editors, [id]: { ...d, ...change(d) } } } : s;
     });
 
-  /** A failure to show; Stop's cancellation is a notice, not an error. */
-  const failure = (err: unknown): Partial<DataEditor> => {
-    const message = api.errorMessage(err);
-    return message === api.CANCELLED ? { notice: "Cancelled." } : { error: message };
+  /** A failure to show; Stop's cancellation is a notice, not an error. A lost
+   * transaction ends the tab's transaction state; its pending edits stay. */
+  const failure = (id: string, err: unknown): Partial<DataEditor> => {
+    const self = get().editors[id];
+    const holders = Object.entries(get().editors)
+      .filter(([other, e]) => other !== id && e.inTransaction && e.tab.connectionId === self?.tab.connectionId)
+      .map(([, e]) => e.tab.name ?? "");
+    const { notice = null, error = null, transactionEnded } = describeFailure(api.errorMessage(err), holders);
+    return { notice, error, ...(transactionEnded ? { inTransaction: false } : {}) };
   };
   /** Ends the operation in progress with a failure. */
   const fail = (id: string, err: unknown, extra: Partial<DataEditor> = {}) =>
-    patch(id, () => ({ ...extra, busy: null, ...failure(err) }));
+    patch(id, () => ({ ...extra, busy: null, ...failure(id, err) }));
 
   const count = async (id: string) => {
     const d = get().editors[id];
@@ -183,7 +191,7 @@ export const useDataEditor = create<DataEditorState>((set, get) => {
       if (countTokens[id] === token) patch(id, () => ({ counting: false, total }));
     } catch (err) {
       // Counting runs beside other operations, so it leaves `busy` alone.
-      if (countTokens[id] === token) patch(id, () => ({ counting: false, ...failure(err) }));
+      if (countTokens[id] === token) patch(id, () => ({ counting: false, ...failure(id, err) }));
     }
   };
 
@@ -249,7 +257,7 @@ export const useDataEditor = create<DataEditorState>((set, get) => {
           filterDraft: draft ? draft(e.filterDraft) : e.filterDraft,
           source: result.source,
           rows: result.rows,
-          rowKeys: rowKeys(result.source, result.rows),
+          rowKeys: rowKeys(result.source, result.rows, result.rowIds),
           spec,
           page: wanted,
           ...noPending,
