@@ -1,4 +1,4 @@
-.PHONY: help up down status stop dev build
+.PHONY: help up down status stop dev build release release-watch
 
 .DEFAULT_GOAL := help
 
@@ -22,3 +22,11 @@ dev: ## Starts the development server
 
 build: ## Builds the application for release
 	@npm run tauri build
+
+release: ## Runs the release workflow on GitHub against main
+	@gh workflow run release.yml --ref main
+	@sleep 3
+	@gh run list --workflow release.yml --limit 1
+
+release-watch: ## Follows the latest release run until it finishes
+	@gh run watch $$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')
