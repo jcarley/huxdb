@@ -4,7 +4,7 @@
 mod model;
 mod scanner;
 mod session_postgres;
-mod session_sqlite;
+pub(crate) mod session_sqlite;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

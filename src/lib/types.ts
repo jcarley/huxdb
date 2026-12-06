@@ -442,6 +442,12 @@ export interface ViewDesign {
   securityInvoker: boolean;
   /** Read-only: whether the server has security_invoker. */
   supportsSecurityInvoker: boolean;
+  /** SQLite: the column list between `CREATE VIEW name (` and `) AS`; null for none. */
+  columnNames?: string | null;
+  /** SQLite, read-only: the view's triggers, which Save drops and runs again. */
+  triggers?: string[];
+  /** Sent back by Save: other views or triggers it broke (SQLite). */
+  warnings?: string[];
 }
 
 /** Preview rows, every value as text (null for NULL). */

@@ -123,8 +123,8 @@ export const saveTableDesign = (connectionId: string, database: string, original
 export const loadViewDesign = (connectionId: string, database: string, schema: string, view: string) =>
   invoke<ViewDesign>("load_view_design", { connectionId, database, schema, view });
 
-export const previewViewDdl = (original: ViewDesign | null, edited: ViewDesign, recreate: boolean) =>
-  invoke<string[]>("preview_view_ddl", { original, edited, recreate });
+export const previewViewDdl = (connectionId: string, original: ViewDesign | null, edited: ViewDesign, recreate: boolean) =>
+  invoke<string[]>("preview_view_ddl", { connectionId, original, edited, recreate });
 
 /** Rejects with a message starting with `RECREATE_MARKER` when only a drop and re-create can apply it. */
 export const saveViewDesign = (connectionId: string, database: string, original: ViewDesign | null, edited: ViewDesign, recreate: boolean) =>

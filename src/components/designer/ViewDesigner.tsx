@@ -73,6 +73,11 @@ export function ViewDesigner({ id }: { id: string }) {
       </div>
 
       {designer.saveError && <SaveError id={id} designer={designer} />}
+      {designer.saveNotice && (
+        <div role="status" className="alert alert-warning alert-soft m-2 rounded-md py-2 text-sm">
+          <pre className="font-sans whitespace-pre-wrap select-text">{designer.saveNotice}</pre>
+        </div>
+      )}
 
       {subTab === "definition" && <DefinitionTab id={id} designer={designer} />}
       {subTab === "advanced" && <AdvancedTab id={id} designer={designer} />}
@@ -129,6 +134,7 @@ function DefinitionTab({ id, designer }: { id: string; designer: Designer }) {
   const update = useViewDesigner((s) => s.update);
   const closeResult = useViewDesigner((s) => s.closeResult);
   const dialect = useSqlDialect(designer.tab.connectionId);
+  const columnList = useCapabilities(designer.tab.connectionId).viewColumnList;
   const [panelHeight, setPanelHeight] = useState(240);
   const container = useRef<HTMLDivElement>(null);
 
@@ -147,6 +153,17 @@ function DefinitionTab({ id, designer }: { id: string; designer: Designer }) {
 
   return (
     <div ref={container} className="flex min-h-0 flex-1 flex-col">
+      {columnList && (
+        <label className="flex items-center gap-2 border-b border-base-300 px-2 py-1 text-xs">
+          <span className="text-base-content/60">Column names</span>
+          <input
+            className="input input-xs min-w-0 flex-1 font-mono"
+            placeholder="Optional: names for the query's columns, separated by commas"
+            value={designer.edited.columnNames ?? ""}
+            onChange={(e) => update(id, { columnNames: e.target.value.trim() ? e.target.value : null })}
+          />
+        </label>
+      )}
       <SqlEditor value={designer.edited.definition} dialect={dialect} onChange={(definition) => update(id, { definition })} className="min-h-0 flex-1" />
       {designer.result && (
         <>
@@ -294,14 +311,14 @@ function ViewSqlPreview({ designer }: { designer: Designer }) {
     let ignore = false;
     // A new view has no name until its first save.
     const design = edited.name.trim() ? edited : { ...edited, name: "Untitled" };
-    api.previewViewDdl(original, design, false).then(
+    api.previewViewDdl(designer.tab.connectionId, original, design, false).then(
       (statements) => !ignore && setText(statements.length ? statements.map((s) => `${s};`).join("\n\n") : "-- No changes"),
       (err) => !ignore && setText(`-- ${api.errorMessage(err)}`),
     );
     return () => {
       ignore = true;
     };
-  }, [original, edited]);
+  }, [designer.tab.connectionId, original, edited]);
 
   return <SqlEditor value={text} dialect={dialect} readOnly className="flex-1" />;
 }

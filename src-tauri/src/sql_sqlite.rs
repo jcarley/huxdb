@@ -49,57 +49,63 @@ fn in_word(c: char) -> bool {
 }
 
 pub fn lex(sql: &str) -> Vec<Token> {
-    let chars: Vec<char> = sql.chars().collect();
+    lex_spans(sql).into_iter().map(|(token, _)| token).collect()
+}
+
+/// Tokens with the byte range each covers in `sql`, quotes included.
+pub fn lex_spans(sql: &str) -> Vec<(Token, std::ops::Range<usize>)> {
+    let chars: Vec<(usize, char)> = sql.char_indices().collect();
+    let at = |i: usize| chars.get(i).map(|&(_, c)| c);
+    let byte = |i: usize| chars.get(i).map_or(sql.len(), |&(b, _)| b);
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        let c = chars[i];
+        let c = chars[i].1;
+        let start = i;
         if c.is_whitespace() {
             i += 1;
-        } else if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
+        } else if c == '-' && at(i + 1) == Some('-') {
+            while i < chars.len() && chars[i].1 != '\n' {
                 i += 1;
             }
-        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+        } else if c == '/' && at(i + 1) == Some('*') {
             i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+            while i < chars.len() && !(chars[i].1 == '*' && at(i + 1) == Some('/')) {
                 i += 1;
             }
-            i += 2;
+            i = (i + 2).min(chars.len());
         } else if matches!(c, '"' | '`' | '[' | '\'') {
             let close = if c == '[' { ']' } else { c };
             let mut text = String::new();
             i += 1;
             while i < chars.len() {
-                if chars[i] == close {
+                if chars[i].1 == close {
                     // A doubled quote is one quote character, except in brackets.
-                    if close != ']' && chars.get(i + 1) == Some(&close) {
+                    if close != ']' && at(i + 1) == Some(close) {
                         text.push(close);
                         i += 2;
                         continue;
                     }
                     break;
                 }
-                text.push(chars[i]);
+                text.push(chars[i].1);
                 i += 1;
             }
-            i += 1;
-            out.push(if c == '\'' { Token::Str(text) } else { Token::Name(text) });
+            i = (i + 1).min(chars.len());
+            out.push((if c == '\'' { Token::Str(text) } else { Token::Name(text) }, byte(start)..byte(i)));
         } else if in_word(c) && !c.is_ascii_digit() {
-            let start = i;
-            while i < chars.len() && in_word(chars[i]) {
+            while i < chars.len() && in_word(chars[i].1) {
                 i += 1;
             }
-            out.push(Token::Word(chars[start..i].iter().collect()));
-        } else if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)) {
-            let start = i;
-            while i < chars.len() && (in_word(chars[i]) || chars[i] == '.' || (matches!(chars[i], '+' | '-') && matches!(chars[i - 1], 'e' | 'E'))) {
+            out.push((Token::Word(sql[byte(start)..byte(i)].to_string()), byte(start)..byte(i)));
+        } else if c.is_ascii_digit() || (c == '.' && at(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+            while i < chars.len() && (in_word(chars[i].1) || chars[i].1 == '.' || (matches!(chars[i].1, '+' | '-') && matches!(chars[i - 1].1, 'e' | 'E'))) {
                 i += 1;
             }
-            out.push(Token::Number(chars[start..i].iter().collect()));
+            out.push((Token::Number(sql[byte(start)..byte(i)].to_string()), byte(start)..byte(i)));
         } else {
-            out.push(Token::Punct(c));
             i += 1;
+            out.push((Token::Punct(c), byte(start)..byte(i)));
         }
     }
     out
@@ -123,6 +129,8 @@ mod tests {
         assert!(tokens[10].is("where"));
         assert_eq!(tokens[11], Token::Number("1".into()));
         assert_eq!(tokens.len(), 12);
+        let spans: Vec<_> = lex_spans("é [a b] 'x'").into_iter().map(|(_, r)| r).collect();
+        assert_eq!(spans, [0..2, 3..8, 9..12]);
         assert_eq!(lex("1.5e-3+x"), vec![Token::Number("1.5e-3".into()), Token::Punct('+'), Token::Word("x".into())]);
     }
 }

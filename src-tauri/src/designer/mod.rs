@@ -6,12 +6,14 @@ mod model;
 mod postgres;
 mod view;
 mod view_postgres;
+mod view_sqlite;
 
 use model::TableDesign;
 use view::ViewDesign;
-use view_postgres::QueryResult;
+use view::QueryResult;
 use tauri::State;
 
+use crate::connections::model::Engine;
 use crate::connections::store::ConnectionStore;
 use crate::db::{Db, db_for};
 use crate::explorer::sessions::SessionManager;
@@ -134,7 +136,7 @@ pub async fn load_view_design(
 ) -> Result<ViewDesign, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::load_view_design(&pool, &schema, &view).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => view_sqlite::load_view_design(&pool, &schema, &view).await,
     }
 }
 
@@ -144,11 +146,22 @@ fn prepare_view(original: Option<ViewDesign>, edited: ViewDesign) -> Result<(Opt
     Ok((original.map(|o| o.normalized()), edited))
 }
 
-/// The statements Save would run, for the SQL Preview tab.
+/// The statements Save would run, for the SQL Preview tab. SQLite's include the view's
+/// triggers as loaded.
 #[tauri::command]
-pub fn preview_view_ddl(original: Option<ViewDesign>, edited: ViewDesign, recreate: bool) -> Result<Vec<String>, String> {
+pub fn preview_view_ddl(
+    store: State<'_, ConnectionStore>,
+    connection_id: String,
+    original: Option<ViewDesign>,
+    edited: ViewDesign,
+    recreate: bool,
+) -> Result<Vec<String>, String> {
+    let engine = store.get(&connection_id).ok_or("Connection not found.")?.engine;
     let (original, edited) = prepare_view(original, edited)?;
-    Ok(view_postgres::generate_view_ddl(original.as_ref(), &edited, recreate))
+    Ok(match engine {
+        Engine::Postgres => view_postgres::generate_view_ddl(original.as_ref(), &edited, recreate),
+        Engine::Sqlite => view_sqlite::generate_view_ddl(original.as_ref(), &edited, original.as_ref().map_or(&[][..], |o| &o.triggers)),
+    })
 }
 
 /// Creates, replaces or (with `recreate`) drops and re-creates the view in one
@@ -167,7 +180,8 @@ pub async fn save_view_design(
     let (original, edited) = prepare_view(original, edited)?;
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::save_view_design(&pool, original.as_ref(), &edited, recreate).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        // SQLite always drops and re-creates, so `recreate` changes nothing there.
+        Db::Sqlite(pool) => view_sqlite::save_view_design(&pool, original.as_ref(), &edited).await,
     }
 }
 
@@ -182,7 +196,7 @@ pub async fn preview_view_rows(
 ) -> Result<QueryResult, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::preview_rows(&pool, &definition).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => view_sqlite::preview_rows(&pool, &definition).await,
     }
 }
 
@@ -197,6 +211,6 @@ pub async fn explain_view(
 ) -> Result<Vec<String>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => view_postgres::explain(&pool, &definition).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => view_sqlite::explain(&pool, &definition).await,
     }
 }

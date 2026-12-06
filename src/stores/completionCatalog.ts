@@ -24,6 +24,8 @@ interface CompletionCatalogState {
   ensure: (connectionId: string, database: string) => void;
   /** Loads it again, if anything has asked for this database. */
   refresh: (connectionId: string, database: string) => void;
+  /** `refresh` for every database of the connection something asked for. */
+  refreshConnection: (connectionId: string) => void;
   forget: (connectionId: string) => void;
 }
 
@@ -62,6 +64,11 @@ export const useCompletionCatalog = create<CompletionCatalogState>((set, get) =>
 
     refresh: (connectionId, database) => {
       if (get().entries[catalogKey(connectionId, database)]) void load(connectionId, database);
+    },
+
+    refreshConnection: (connectionId) => {
+      const prefix = connectionId + SEP;
+      for (const key of Object.keys(get().entries)) if (key.startsWith(prefix)) void load(connectionId, key.slice(prefix.length));
     },
 
     forget: (connectionId) => {

@@ -6,6 +6,7 @@ import { create } from "zustand";
 import * as api from "../lib/api";
 import { invalidateCatalog } from "../lib/catalog";
 import type { QueryResult, ViewDesign } from "../lib/types";
+import { capabilitiesOf } from "./connections";
 import { useExplorer } from "./explorer";
 import { useTabs } from "./tabs";
 import type { DesignerTab } from "./tabs";
@@ -27,6 +28,8 @@ export interface ViewDesigner {
   baseline: ViewDesign;
   saving: boolean;
   saveError: string | null;
+  /** What the last save reported beside succeeding: views or triggers it broke (SQLite). */
+  saveNotice: string | null;
   /** The last save failed on a column change only a drop and re-create can make. */
   canRecreate: boolean;
   /** The new-view name prompt is open. */
@@ -66,6 +69,8 @@ const emptyView = (tab: DesignerTab): ViewDesign => ({
   securityInvoker: false,
   // Unknown until loaded; the server rejects the option if unsupported.
   supportsSecurityInvoker: true,
+  // Present, so clearing a typed list leaves the tab clean.
+  columnNames: null,
 });
 
 export const viewDirty = (d: ViewDesigner | undefined) => !!d && JSON.stringify(d.edited) !== JSON.stringify(d.baseline);
@@ -113,6 +118,7 @@ export const useViewDesigner = create<ViewDesignerState>((set, get) => {
             baseline: view,
             saving: false,
             saveError: null,
+            saveNotice: null,
             canRecreate: false,
             askingName: false,
             result: null,
@@ -161,12 +167,14 @@ export const useViewDesigner = create<ViewDesignerState>((set, get) => {
       const d = get().designers[id];
       if (!d || d.saving) return false;
       const edited = name === undefined ? d.edited : { ...d.edited, name };
-      patch(id, () => ({ saving: true, saveError: null, canRecreate: false, edited }));
+      patch(id, () => ({ saving: true, saveError: null, saveNotice: null, canRecreate: false, edited }));
       try {
         const { connectionId, database, schema } = d.tab;
-        const saved = await api.saveViewDesign(connectionId, database, d.original, edited, recreate);
+        // Warnings are the save's report, not the design: kept out, or the tab would look edited.
+        const { warnings, ...saved } = await api.saveViewDesign(connectionId, database, d.original, edited, recreate);
         patch(id, (cur) => ({
           saving: false,
+          saveNotice: warnings?.length ? `Saved, but:\n${warnings.join("\n")}` : null,
           original: saved,
           edited: saved,
           baseline: saved,
@@ -207,7 +215,8 @@ export const useViewDesigner = create<ViewDesignerState>((set, get) => {
       const { format } = await import("sql-formatter");
       patch(id, (d) => {
         try {
-          const definition = format(d.edited.definition, { language: "postgresql", keywordCase: "upper" });
+          const language = capabilitiesOf(d.tab.connectionId).dialect;
+          const definition = format(d.edited.definition, { language, keywordCase: "upper" });
           return { edited: { ...d.edited, definition } };
         } catch {
           return {};

@@ -3,7 +3,7 @@
 
 pub mod model;
 mod postgres;
-mod sqlite;
+pub(crate) mod sqlite;
 pub mod sessions;
 
 use model::{IndexInfo, RowCount, SchemaObjects, TableInfo, TriggerInfo, ViewInfo};

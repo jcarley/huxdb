@@ -161,7 +161,8 @@ interface DiagramsState {
   /** Its file is gone, so only a new save can settle it. */
   markUnsaved: (id: string) => void;
   /** A designer saved in this database. */
-  databaseChanged: (connectionId: string, database: string) => void;
+  /** Marks the database's diagrams out of date; every diagram of the connection with `database` null. */
+  databaseChanged: (connectionId: string, database: string | null) => void;
 }
 
 const measure = async (structure: DiagramStructure, options: DiagramOptions) => {
@@ -725,7 +726,7 @@ export const useDiagrams = create<DiagramsState>((set, get) => {
 
     databaseChanged: (connectionId, database) =>
       set((s) => ({
-        diagrams: Object.fromEntries(Object.entries(s.diagrams).map(([id, d]) => [id, d.connectionId === connectionId && d.database === database ? { ...d, outOfDate: true } : d])),
+        diagrams: Object.fromEntries(Object.entries(s.diagrams).map(([id, d]) => [id, d.connectionId === connectionId && (database === null || d.database === database) ? { ...d, outOfDate: true } : d])),
       })),
   };
 });

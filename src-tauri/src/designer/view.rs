@@ -28,6 +28,18 @@ pub struct ViewDesign {
     /// Read-only: whether the server has `security_invoker` (15+). Not diffed.
     #[serde(default)]
     pub supports_security_invoker: bool,
+    /// SQLite: the column list of `CREATE VIEW name (a, b) AS …`, as written between the
+    /// parentheses. PostgreSQL folds a column list into the definition, so None there.
+    #[serde(default)]
+    pub column_names: Option<String>,
+    /// SQLite, read-only: the `CREATE TRIGGER` text of the view's triggers, which Save
+    /// drops with the view and runs again. Shown in SQL Preview; Save reads them afresh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<String>,
+    /// Sent back by Save, never read: other views the save broke (SQLite, which doesn't
+    /// check them when a view is dropped).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 fn clean(value: &Option<String>) -> Option<String> {
@@ -42,6 +54,7 @@ impl ViewDesign {
             name: self.name.trim().to_string(),
             definition: definition.strip_suffix(';').unwrap_or(definition).trim_end().to_string(),
             owner: clean(&self.owner),
+            column_names: clean(&self.column_names),
             comment: clean(&self.comment),
             ..self.clone()
         }
@@ -58,3 +71,15 @@ impl ViewDesign {
         Ok(())
     }
 }
+
+/// Rows of a Preview, every value as text (`None` for NULL).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    /// More rows exist than were returned.
+    pub truncated: bool,
+}
+
+pub const PREVIEW_ROWS: usize = 100;

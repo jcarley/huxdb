@@ -1,12 +1,11 @@
 //! PostgreSQL side of the view designer: loading a view, generating its DDL,
 //! and running its definition read-only for Preview and Explain.
 
-use serde::Serialize;
 use sqlx::{Column, Executor, PgPool, Postgres, Row, SqlSafeStr, Statement, Transaction};
 
 use super::postgres::{comment_sql, err, execute_all};
 use crate::sql::{qualified, query_text, quote_ident};
-use super::view::{CheckOption, ViewDesign};
+use super::view::{CheckOption, PREVIEW_ROWS, QueryResult, ViewDesign};
 
 // ---------------------------------------------------------------------------
 // Loading and saving
@@ -53,6 +52,7 @@ pub async fn load_view_design(pool: &PgPool, schema: &str, view: &str) -> Result
         security_barrier: reloption_true(barrier.as_deref()),
         security_invoker: reloption_true(invoker.as_deref()),
         supports_security_invoker: supports_invoker,
+        ..Default::default()
     })
 }
 
@@ -190,18 +190,6 @@ pub fn generate_view_ddl(original: Option<&ViewDesign>, edited: &ViewDesign, rec
 // ---------------------------------------------------------------------------
 // Preview and Explain
 // ---------------------------------------------------------------------------
-
-/// Rows of a Preview, every value as text (`None` for NULL).
-#[derive(Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct QueryResult {
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
-    /// More rows exist than were returned.
-    pub truncated: bool,
-}
-
-pub const PREVIEW_ROWS: usize = 100;
 
 /// A read-only transaction with a statement timeout; callers roll it back.
 async fn read_only(pool: &PgPool) -> Result<Transaction<'static, Postgres>, String> {

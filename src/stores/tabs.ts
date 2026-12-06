@@ -233,8 +233,14 @@ export const useTabs = create<TabsState>((set, get) => ({
   schemaChanged: (ref) => {
     const key = schemaKey(ref);
     set((s) => ({ schemaVersions: { ...s.schemaVersions, [key]: (s.schemaVersions[key] ?? 0) + 1 } }));
-    useCompletionCatalog.getState().refresh(ref.connectionId, ref.database);
-    useDiagrams.getState().databaseChanged(ref.connectionId, ref.database);
+    // Without schemas (SQLite) every database's catalog and diagram covers every alias.
+    if (capabilitiesOf(ref.connectionId).schemaLevel) {
+      useCompletionCatalog.getState().refresh(ref.connectionId, ref.database);
+      useDiagrams.getState().databaseChanged(ref.connectionId, ref.database);
+    } else {
+      useCompletionCatalog.getState().refreshConnection(ref.connectionId);
+      useDiagrams.getState().databaseChanged(ref.connectionId, null);
+    }
   },
 
   setQuitRequested: (value) => set({ quitRequested: value }),

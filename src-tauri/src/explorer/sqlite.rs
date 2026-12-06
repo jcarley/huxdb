@@ -42,7 +42,7 @@ fn plain_name(name: &str) -> bool {
     simple && unsafe { libsqlite3_sys::sqlite3_keyword_check(name.as_ptr().cast(), name.len() as i32) } == 0
 }
 
-fn quoted(name: &str) -> Option<String> {
+pub(crate) fn quoted(name: &str) -> Option<String> {
     (!plain_name(name)).then(|| quote_ident(name))
 }
 
@@ -269,7 +269,7 @@ async fn count_on(
 /// `CREATE [TEMP] TRIGGER [IF NOT EXISTS] [schema.]name [BEFORE | AFTER |
 /// INSTEAD OF] (DELETE | INSERT | UPDATE [OF columns]) ON …`. Timing defaults
 /// to `BEFORE`, as SQLite's does.
-fn trigger_timing_event(sql: &str) -> (String, String) {
+pub(crate) fn trigger_timing_event(sql: &str) -> (String, String) {
     let tokens = tokens(sql);
     let upper = |i: usize| tokens.get(i).map(|t| t.to_ascii_uppercase()).unwrap_or_default();
     let Some(mut i) = (0..tokens.len()).find(|&i| upper(i) == "TRIGGER") else {

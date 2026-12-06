@@ -106,7 +106,7 @@ async fn error_offset(conn: &mut SqliteConnection) -> Option<usize> {
 
 /// A statement's column names, without running it: for one that returned no
 /// rows. Prepared through the raw handle, so nothing is cached.
-async fn columns_of(conn: &mut SqliteConnection, text: &str) -> Vec<String> {
+pub(crate) async fn columns_of(conn: &mut SqliteConnection, text: &str) -> Vec<String> {
     with_handle!(conn, |db| {
         let mut stmt = null_mut();
         let mut tail: *const c_char = null();
@@ -135,7 +135,7 @@ fn real_text(value: f64) -> String {
 
 /// A row's values as text, by each value's own storage class: a column of
 /// mixed classes shows each value as it is. BLOBs show their size.
-fn row_text(row: &SqliteRow) -> Vec<Option<String>> {
+pub(crate) fn row_text(row: &SqliteRow) -> Vec<Option<String>> {
     (0..row.len())
         .map(|i| {
             let value = row.try_get_raw(i).ok()?;

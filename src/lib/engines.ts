@@ -42,6 +42,8 @@ export interface EngineCapabilities {
   tableDesignerTabs: readonly TableDesignerTab[];
   /** The view designer's sub-tabs, in order. */
   viewDesignerSections: readonly ViewDesignerSection[];
+  /** The view designer edits a column list (`CREATE VIEW v (a, b) AS …`) beside the query. */
+  viewColumnList: boolean;
   dialect: SqlDialectName;
   /** Suggestions for a field's type in the table designer. */
   types: readonly string[];
@@ -60,6 +62,7 @@ const POSTGRES: EngineCapabilities = {
   countsRows: false,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "excludes", "triggers", "rules", "options", "comment", "sql"],
   viewDesignerSections: ["definition", "advanced", "comment", "sql"],
+  viewColumnList: false,
   dialect: "postgresql",
   types: PG_TYPES,
 };
@@ -67,8 +70,8 @@ const POSTGRES: EngineCapabilities = {
 /** STRICT tables' types first, then the affinity names other tools write. */
 export const SQLITE_TYPES: readonly string[] = ["INTEGER", "TEXT", "REAL", "BLOB", "ANY", "INT", "NUMERIC", "BOOLEAN", "DATE", "DATETIME", "VARCHAR"];
 
-// The designers aren't built for SQLite until its later phases; their tabs and
-// sections here are what those phases plan.
+// The table designer isn't built for SQLite until its later phases; its tabs
+// here are what those phases plan.
 const SQLITE: EngineCapabilities = {
   label: "SQLite",
   schemaLevel: false,
@@ -76,13 +79,14 @@ const SQLITE: EngineCapabilities = {
   treeGroups: ["tables", "views", "indexes", "triggers"],
   tableColumns: ["rows", "kind", "systemTable"],
   viewColumns: ["systemView"],
-  // The designers come with their SQLite phases (5 to 7).
-  tabKinds: ["data", "query", "diagram"],
+  // The table designer comes with SQLite phases 6 and 7.
+  tabKinds: ["view", "data", "query", "diagram"],
   stopRollsBackWrites: true,
   textMatchNote: "Ignores case for ASCII letters only (A–Z), as SQLite's LIKE does.",
   countsRows: true,
   tableDesignerTabs: ["fields", "indexes", "foreignKeys", "uniques", "checks", "triggers", "options", "sql"],
   viewDesignerSections: ["definition", "sql"],
+  viewColumnList: true,
   dialect: "sqlite",
   types: SQLITE_TYPES,
 };
