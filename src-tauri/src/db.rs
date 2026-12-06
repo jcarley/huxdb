@@ -30,6 +30,8 @@ impl Db {
 /// Options for a connection of its own, outside the pool (a query tab's).
 pub enum ConnectOptions {
     Pg(PgConnectOptions),
+    /// The profile itself: a SQLite connection is opened as the pool's are, attachments and all.
+    Sqlite(ConnectionConfig),
 }
 
 /// The error for a feature SQLite connections don't have yet.
@@ -74,7 +76,7 @@ pub(crate) fn open_pool(config: &ConnectionConfig, database: &str) -> Result<Db,
 pub(crate) fn connect_options(config: &ConnectionConfig, database: &str) -> Result<ConnectOptions, String> {
     match config.engine {
         Engine::Postgres => Ok(ConnectOptions::Pg(postgres::connect_options(config, database))),
-        Engine::Sqlite => Err(not_yet()),
+        Engine::Sqlite => Ok(ConnectOptions::Sqlite(config.clone())),
     }
 }
 

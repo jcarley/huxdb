@@ -646,6 +646,8 @@ export interface CatalogFunction {
   minArgs: number;
   maxArgs: number;
   variadic: boolean;
+  /** Built into the engine (SQLite's); PostgreSQL's are told by `pg_catalog`. */
+  system?: boolean;
 }
 
 export interface CatalogSchema {
@@ -657,9 +659,12 @@ export interface CatalogSchema {
 
 /** What code completion knows about a database. */
 export interface CompletionCatalog {
-  /** `current_schemas(true)` on a fresh connection, in search order. */
+  /** Where an unqualified name is looked for, in order: PostgreSQL's `current_schemas(true)` on a fresh
+   * connection; for SQLite, the asked-for database, then the rest. */
   searchPath: string[];
   schemas: CatalogSchema[];
+  /** Names match whatever their case, quoted or not (SQLite). */
+  ignoreCase: boolean;
 }
 
 export interface StatementOutcome {

@@ -134,8 +134,12 @@ const NOT_A_CALL = new Set([...NOT_A_NAME].filter((word) => word !== "LEFT" && w
 /** PostgreSQL folds unquoted names to lower case, and in UTF-8 only ASCII. */
 const fold = (name: string) => name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase());
 
+/** A name as written: `"…"`, and in SQLite also `` `…` `` and `[…]`, keep their text; others fold. */
 function identifierName(text: string): string {
-  return text.startsWith('"') ? text.replace(/^"|"$/g, "").replace(/""/g, '"') : fold(text);
+  if (text.startsWith('"')) return text.replace(/^"|"$/g, "").replace(/""/g, '"');
+  if (text.startsWith("`")) return text.replace(/^`|`$/g, "").replace(/``/g, "`");
+  if (text.startsWith("[")) return text.replace(/^\[|\]$/g, "");
+  return fold(text);
 }
 
 const isQuery = (tokens: Token[]) => tokens[0]?.kind === "word" && QUERY_WORDS.has(tokens[0].text);
@@ -317,6 +321,8 @@ function parseArm(tokens: Token[], scope: Scope) {
   let lateral = false;
   /** The table just read, until its alias is. */
   let source: Source | null = null;
+  /** `source` has its alias. */
+  let aliased = false;
   /** Tokens of a SELECT or RETURNING list, until the clause ends. */
   let list: Token[] | null = null;
   /** In the FROM list, where a comma, even after a join's ON, means another table. */
@@ -339,7 +345,9 @@ function parseArm(tokens: Token[], scope: Scope) {
         continue;
       }
       expectTable = false;
-      const inserting = statement === "INSERT" && !scope.target;
+      aliased = false;
+      // SQLite's `REPLACE INTO t` is an INSERT.
+      const inserting = (statement === "INSERT" || statement === "REPLACE") && !scope.target;
       if (token.kind === "parens" && token.inner) {
         if (isQuery(token.inner)) {
           const query = parseQuery(token.inner, scope, lateral, ...parensRange(token));
@@ -367,7 +375,9 @@ function parseArm(tokens: Token[], scope: Scope) {
     // After a table: `[AS] alias [(columns)]`.
     if (source) {
       const named = isWord(token, "AS") ? next : token;
-      if (named?.path && (named !== token || isName(token))) {
+      // One alias: in `t c INDEXED BY i` (SQLite) the word after it isn't another.
+      if (named?.path && (named !== token || isName(token)) && !aliased) {
+        aliased = true;
         source.name = nameOf(named);
         i += named === token ? 0 : 1;
         if (tokens[i + 1]?.kind === "parens" && source !== scope.target) {
@@ -441,6 +451,8 @@ function parseArm(tokens: Token[], scope: Scope) {
         if (i === 0) {
           mark(token, "table");
           expectTable = true;
+          // SQLite's `UPDATE OR REPLACE t`: the conflict action isn't the table.
+          if (isWord(next, "OR")) i += 2;
         }
         continue;
       case "ON":

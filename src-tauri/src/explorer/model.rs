@@ -101,3 +101,83 @@ pub struct RowCount {
     pub name: String,
     pub rows: Option<i64>,
 }
+
+/// What code completion knows about a database.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionCatalog {
+    /// Schemas an unqualified name is looked for in, in order: PostgreSQL's
+    /// `current_schemas(true)` on a fresh connection; for SQLite, the asked-for
+    /// database first, then the rest.
+    pub search_path: Vec<String>,
+    pub schemas: Vec<CatalogSchema>,
+    /// Names match whatever their case, quoted or not (SQLite).
+    pub ignore_case: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSchema {
+    pub name: String,
+    /// See [`CatalogColumn::quoted`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted: Option<String>,
+    pub relations: Vec<CatalogRelation>,
+    pub functions: Vec<CatalogFunction>,
+}
+
+/// One overload. Aggregates and procedures count; trigger functions and those
+/// only the server can call (taking or returning `internal`) don't.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogFunction {
+    pub name: String,
+    /// See [`CatalogColumn::quoted`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted: Option<String>,
+    /// `pg_get_function_arguments`: names, types and defaults, as written.
+    pub arguments: String,
+    /// `pg_get_function_result`; none for a procedure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Input arguments without a default.
+    pub min_args: i32,
+    /// All input arguments, counting a variadic one once.
+    pub max_args: i32,
+    pub variadic: bool,
+    /// Built into the engine, so completion ranks it last. PostgreSQL's are
+    /// the ones in `pg_catalog`, which the frontend tells by schema.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub system: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogRelation {
+    pub name: String,
+    /// See [`CatalogColumn::quoted`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted: Option<String>,
+    pub kind: RelationKind,
+    pub columns: Vec<CatalogColumn>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RelationKind {
+    Table,
+    View,
+    MaterializedView,
+}
+
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogColumn {
+    pub name: String,
+    /// `quote_ident` of the name, when that isn't the name: it knows the
+    /// reserved words, which the frontend doesn't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted: Option<String>,
+    pub data_type: String,
+}

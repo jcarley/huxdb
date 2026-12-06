@@ -4,6 +4,7 @@
 mod model;
 mod scanner;
 mod session_postgres;
+mod session_sqlite;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -22,30 +23,38 @@ use crate::sql::Dialect;
 #[derive(Clone)]
 enum QuerySession {
     Pg(Arc<session_postgres::QuerySession>),
+    Sqlite(Arc<session_sqlite::QuerySession>),
 }
 
 impl QuerySession {
     fn connection_id(&self) -> &str {
         match self {
             QuerySession::Pg(session) => &session.connection_id,
+            QuerySession::Sqlite(session) => &session.connection_id,
         }
     }
 
     async fn cancel(&self, run_id: u64) -> Result<(), String> {
         match self {
             QuerySession::Pg(session) => session.cancel(run_id).await,
+            QuerySession::Sqlite(session) => {
+                session.cancel(run_id);
+                Ok(())
+            }
         }
     }
 
     async fn end(&self, commit: bool) -> Result<(), String> {
         match self {
             QuerySession::Pg(session) => session.end(commit).await,
+            QuerySession::Sqlite(session) => session.end(commit).await,
         }
     }
 
     async fn close(&self) {
         match self {
             QuerySession::Pg(session) => session.close().await,
+            QuerySession::Sqlite(session) => session.close().await,
         }
     }
 }
@@ -65,6 +74,19 @@ impl QuerySessions {
             .or_insert_with(|| QuerySession::Pg(Arc::new(session_postgres::QuerySession::new(connection_id))));
         match session {
             QuerySession::Pg(session) => session.clone(),
+            QuerySession::Sqlite(_) => unreachable!("a profile's engine can't change"),
+        }
+    }
+
+    /// The tab's SQLite session, made on first use.
+    fn sqlite(&self, tab_id: &str, connection_id: &str) -> Arc<session_sqlite::QuerySession> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .entry(tab_id.to_string())
+            .or_insert_with(|| QuerySession::Sqlite(Arc::new(session_sqlite::QuerySession::new(connection_id))));
+        match session {
+            QuerySession::Sqlite(session) => session.clone(),
+            QuerySession::Pg(_) => unreachable!("a profile's engine can't change"),
         }
     }
 
@@ -105,15 +127,16 @@ fn byte_scope(sql: &str, scope: RunScope) -> Scope {
     }
 }
 
-/// The statements in `sql`, for highlighting the one under the cursor.
-// Phase 3 of SQLite support takes the dialect from the tab's connection.
+/// The statements in `sql`, split as the connection's engine does, for
+/// highlighting the one under the cursor.
 #[tauri::command]
-pub fn query_split(sql: String) -> Vec<TextRange> {
+pub fn query_split(store: State<'_, ConnectionStore>, connection_id: String, sql: String) -> Result<Vec<TextRange>, String> {
+    let config = store.get(&connection_id).ok_or("That connection no longer exists.")?;
     let offsets = Offsets::new(&sql);
-    scanner::split(&sql, Dialect::Postgres)
+    Ok(scanner::split(&sql, Dialect::of(config.engine))
         .into_iter()
         .map(|s| TextRange { from: offsets.to_utf16(s.range.start), to: offsets.to_utf16(s.range.end) })
-        .collect()
+        .collect())
 }
 
 /// Runs the part of `sql` that `scope` covers, reporting over `on_event`. An
@@ -148,6 +171,11 @@ pub async fn query_run(
                 continue_on_error,
             };
             queries.pg(&tab_id, &target.connection_id).run(request, send).await
+        }
+        // `target.database` is only completion's default here: every alias is attached.
+        ConnectOptions::Sqlite(config) => {
+            let request = session_sqlite::RunRequest { run_id, config: &config, sql: &sql, scope: byte_scope(&sql, scope), continue_on_error };
+            queries.sqlite(&tab_id, &target.connection_id).run(request, send).await
         }
     }
 }

@@ -7,7 +7,7 @@ import { Compartment, Prec } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { CatalogFunction, CatalogRelation, CatalogSchema, CompletionCatalog, RelationKind } from "../../lib/types";
-import { buildIndex, cteColumns, findRelation, sourceColumns } from "./catalogIndex";
+import { buildIndex, cteColumns, exactKey, findRelation, findSchema, sourceColumns } from "./catalogIndex";
 import type { CatalogIndex, KnownColumn } from "./catalogIndex";
 import { signatureHelp } from "./signatureHelp";
 import { cursorContext, findCte, inText, nameAtCursor, visibleCtes, visibleSources } from "./sqlScope";
@@ -44,11 +44,14 @@ const RELATION_TYPE: Record<RelationKind, string> = { table: "table", view: "vie
 const RANK = { column: 6, outerColumn: 5, cte: 5, source: 4, relation: 3, userFunction: 2, schema: 1, systemFunction: -2, systemRelation: -3 };
 
 /** A name we only know as written, in a CTE or subquery's output. */
-const quoteIfNeeded = (name: string) => (/^[a-z_][a-z0-9_$]*$/.test(name) ? undefined : `"${name.replace(/"/g, '""')}"`);
+/** Where names ignore case (SQLite), capitals don't need quotes; in PostgreSQL they would fold. Keywords
+ * aren't caught here, which is why catalog names come with the backend's `quoted`. */
+const quoteIfNeeded = (index: CatalogIndex, name: string) =>
+  (index.key === exactKey ? /^[a-z_][a-z0-9_$]*$/ : /^[A-Za-z_][A-Za-z0-9_$]*$/).test(name) ? undefined : `"${name.replace(/"/g, '""')}"`;
 
-function columnOption(column: KnownColumn, boost: number, sourceName?: string): Completion {
+function columnOption(index: CatalogIndex, column: KnownColumn, boost: number, sourceName?: string): Completion {
   const detail = [column.dataType, sourceName].filter(Boolean).join(" · ") || undefined;
-  return { label: column.name, type: "property", detail, boost, apply: column.quoted ?? quoteIfNeeded(column.name) };
+  return { label: column.name, type: "property", detail, boost, apply: column.quoted ?? quoteIfNeeded(index, column.name) };
 }
 
 function relationOption(schema: string, relation: CatalogRelation, boost = schema === "pg_catalog" ? RANK.systemRelation : RANK.relation): Completion {
@@ -65,7 +68,7 @@ function functionOption(schema: string, overloads: CatalogFunction[]): Completio
     label: first.name,
     type: "function",
     detail: overloads.length > 1 ? `${overloads.length} overloads` : `(${first.arguments})`,
-    boost: schema === "pg_catalog" ? RANK.systemFunction : RANK.userFunction,
+    boost: schema === "pg_catalog" || first.system ? RANK.systemFunction : RANK.userFunction,
     apply: (view, completion, from, to) => {
       const open = view.state.sliceDoc(to, to + 1) === "(";
       const insert = open ? name : `${name}(`;
@@ -74,15 +77,18 @@ function functionOption(schema: string, overloads: CatalogFunction[]): Completio
   };
 }
 
-const schemaFunctions = (index: CatalogIndex, schema: string) =>
-  [...(index.schemas.get(schema)?.functions.values() ?? [])].map((overloads) => functionOption(schema, overloads));
+const schemaFunctions = (index: CatalogIndex, schema: string) => {
+  const found = findSchema(index, schema);
+  return [...(found?.functions.values() ?? [])].map((overloads) => functionOption(found!.schema.name, overloads));
+};
 
 /** Names resolve along the path, so the first schema with a name wins. */
 function scopedRelations(index: CatalogIndex): Completion[] {
   const seen = new Map<string, Completion>();
-  for (const schema of index.scope) {
-    for (const relation of index.schemas.get(schema)?.relations.values() ?? []) {
-      if (!seen.has(relation.name)) seen.set(relation.name, relationOption(schema, relation));
+  for (const key of index.scope) {
+    const schema = index.schemas.get(key);
+    for (const relation of schema?.relations.values() ?? []) {
+      if (!seen.has(relation.name)) seen.set(relation.name, relationOption(schema!.schema.name, relation));
     }
   }
   return [...seen.values()];
@@ -97,7 +103,7 @@ function scopedFunctions(index: CatalogIndex): Completion[] {
 }
 
 function tableOptions(index: CatalogIndex, scope: Scope | null): Completion[] {
-  const ctes = (scope ? visibleCtes(scope) : []).map((cte): Completion => ({ label: cte.name, type: "cte", detail: "CTE", boost: RANK.cte, apply: quoteIfNeeded(cte.name) }));
+  const ctes = (scope ? visibleCtes(scope) : []).map((cte): Completion => ({ label: cte.name, type: "cte", detail: "CTE", boost: RANK.cte, apply: quoteIfNeeded(index, cte.name) }));
   return [...ctes, ...scopedRelations(index), ...[...index.schemas.values()].map((s) => schemaOption(s.schema)), ...scopedFunctions(index)];
 }
 
@@ -105,12 +111,12 @@ function columnOptions(index: CatalogIndex, { scope, clause }: CursorContext): C
   const visible = visibleSources(scope);
   const options = visible.flatMap(({ source, scope: owner }) => {
     const boost = owner === scope ? RANK.column : RANK.outerColumn;
-    const columns = sourceColumns(index, source, owner).map((column) => columnOption(column, boost, source.name ?? undefined));
-    const named: Completion[] = source.name ? [{ label: source.name, type: "constant", boost: RANK.source, apply: quoteIfNeeded(source.name) }] : [];
+    const columns = sourceColumns(index, source, owner).map((column) => columnOption(index, column, boost, source.name ?? undefined));
+    const named: Completion[] = source.name ? [{ label: source.name, type: "constant", boost: RANK.source, apply: quoteIfNeeded(index, source.name) }] : [];
     return [...columns, ...named];
   });
   if (clause === "sort") {
-    for (const item of scope.output) if ("name" in item) options.push(columnOption(item, RANK.column));
+    for (const item of scope.output) if ("name" in item) options.push(columnOption(index, item, RANK.column));
   }
   options.push(...scopedFunctions(index));
   // Nothing in FROM yet, so a table to qualify a column with is still useful.
@@ -123,9 +129,9 @@ function columnOptions(index: CatalogIndex, { scope, clause }: CursorContext): C
 function qualifiedOptions(index: CatalogIndex, path: string[], context: CursorContext | null): Completion[] | null {
   const scope = context?.scope ?? null;
   const schemaObjects = () => {
-    const schema = path.length === 1 ? index.schemas.get(path[0]) : undefined;
+    const schema = path.length === 1 ? findSchema(index, path[0]) : undefined;
     if (!schema) return null;
-    const relations = [...schema.relations.values()].map((r) => relationOption(path[0], r, RANK.relation));
+    const relations = [...schema.relations.values()].map((r) => relationOption(schema.schema.name, r, RANK.relation));
     return [...relations, ...schemaFunctions(index, path[0])];
   };
   if (context?.clause === "table") {
@@ -137,12 +143,12 @@ function qualifiedOptions(index: CatalogIndex, path: string[], context: CursorCo
       if (path.length === 1) return source.name === path[0];
       return source.kind === "table" && source.path.join("\0") === path.join("\0");
     });
-    if (visible) return sourceColumns(index, visible.source, visible.scope).map((c) => columnOption(c, RANK.column));
+    if (visible) return sourceColumns(index, visible.source, visible.scope).map((c) => columnOption(index, c, RANK.column));
     const cte = path.length === 1 ? findCte(scope, path[0]) : null;
-    if (cte) return cteColumns(index, cte.cte).map((c) => columnOption(c, RANK.column));
+    if (cte) return cteColumns(index, cte.cte).map((c) => columnOption(index, c, RANK.column));
   }
   const relation = findRelation(index, path);
-  if (relation) return relation.columns.map((c) => columnOption(c, RANK.column));
+  if (relation) return relation.columns.map((c) => columnOption(index, c, RANK.column));
   return schemaObjects();
 }
 
@@ -156,7 +162,7 @@ function optionsFor(index: CatalogIndex, name: NameAtCursor, context: CursorCont
       return columnOptions(index, context!);
     case "insert-columns": {
       const target = context!.scope.target;
-      return target ? sourceColumns(index, target, context!.scope).map((c) => columnOption(c, RANK.column)) : null;
+      return target ? sourceColumns(index, target, context!.scope).map((c) => columnOption(index, c, RANK.column)) : null;
     }
     case "other":
       return null;
@@ -167,7 +173,9 @@ function optionsFor(index: CatalogIndex, name: NameAtCursor, context: CursorCont
 
 const PARSE_BUDGET_MS = 20;
 const NAME = /^[\p{L}\p{N}_$]*$/u;
-const QUOTED_NAME = /^"?[^"]*"?$/;
+/** What a quoted name may hold while typed, by its opening quote; SQLite also quotes with `` ` `` and `[…]`. */
+const QUOTED_NAME: Record<string, RegExp> = { '"': /^"?[^"]*"?$/, "`": /^`?[^`]*`?$/, "[": /^\[?[^\]]*\]?$/ };
+const CLOSE: Record<string, string> = { '"': '"', "`": "`", "[": "]" };
 
 /** Everything the catalog and the cursor's scope know, ranked. Replaces `lang-sql`'s
  * schema source: a CTE or subquery's columns can't live in its static namespace. */
@@ -183,8 +191,12 @@ export function catalogSource(index: CatalogIndex): CompletionSource {
     const options = optionsFor(index, name, cursorContext(tree, slice, pos, name.from));
     if (!options) return null;
     if (!name.quoted) return { from: name.from, options, validFor: NAME };
-    const quoted = options.map((option) => ({ ...option, label: `"${option.label}"`, apply: undefined }));
-    return { from: name.from, to: state.sliceDoc(pos, pos + 1) === '"' ? pos + 1 : undefined, options: quoted, validFor: QUOTED_NAME };
+    // Labels take the quote being typed, so the typed text filters them.
+    const open = state.sliceDoc(name.from, name.from + 1);
+    const close = CLOSE[open] ?? '"';
+    const inside = (label: string) => (close === "]" ? label : label.split(close).join(close + close));
+    const quoted = options.map((option) => ({ ...option, label: `${open}${inside(option.label)}${close}`, apply: undefined }));
+    return { from: name.from, to: state.sliceDoc(pos, pos + 1) === close ? pos + 1 : undefined, options: quoted, validFor: QUOTED_NAME[open] ?? QUOTED_NAME['"'] };
   };
 }
 

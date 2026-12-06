@@ -1,9 +1,11 @@
 //! Finds the statements in a script and what each one does to a transaction.
 //!
-//! Pure, and modeled on psql's lexer: strings, dollar quotes, comments and
-//! parentheses hide semicolons, and so does a `BEGIN ATOMIC` routine body. Bad
-//! SQL still splits, and anything unterminated runs to the end of the text, so
-//! the server is what reports it.
+//! Pure. PostgreSQL's is modeled on psql's lexer: strings, dollar quotes,
+//! comments and parentheses hide semicolons, and so does a `BEGIN ATOMIC`
+//! routine body. SQLite's quotes names in `"…"`, `[…]` and `` `…` `` too, has
+//! no dollar quotes or nested comments, and hides semicolons in a `CREATE
+//! TRIGGER … BEGIN … END` body. Bad SQL still splits, and anything
+//! unterminated runs to the end of the text, so the server is what reports it.
 
 use std::ops::Range;
 
@@ -18,6 +20,10 @@ pub enum TxEffect {
     Rollback { chain: bool },
     RollbackTo,
     PrepareTransaction,
+    /// SQLite: `SAVEPOINT`, which starts a transaction when none is open.
+    Savepoint,
+    /// SQLite: `RELEASE`, which ends the transaction when it releases the outermost savepoint.
+    Release,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +36,8 @@ pub struct Info {
     pub plain_read: bool,
     /// Why huxdb won't send it, if it won't.
     pub refused: Option<&'static str>,
+    /// Inserts, updates or deletes rows, so its row count is the rows changed.
+    pub writes_rows: bool,
     /// Creates, changes or drops objects, as far as its text shows: a `DO` block
     /// or a function call can too, which is why completion has a manual refresh.
     pub changes_catalog: bool,
@@ -49,8 +57,8 @@ const LISTEN_REFUSED: &str = "LISTEN isn't supported here.";
 const LEAD_WORDS: usize = 8;
 
 /// Words seen so far in the current statement.
-#[derive(Default)]
 struct Current {
+    dialect: Dialect,
     start: Option<usize>,
     end: usize,
     /// The first [`LEAD_WORDS`] words, uppercased.
@@ -58,11 +66,15 @@ struct Current {
     writes: bool,
     returning: bool,
     client_copy: bool,
-    /// Depth inside a `BEGIN ATOMIC` body.
+    /// Depth inside a `BEGIN ATOMIC` or trigger body.
     begin_depth: usize,
 }
 
 impl Current {
+    fn new(dialect: Dialect) -> Self {
+        Self { dialect, start: None, end: 0, lead: Vec::new(), writes: false, returning: false, client_copy: false, begin_depth: 0 }
+    }
+
     fn token(&mut self, start: usize, end: usize) {
         self.start.get_or_insert(start);
         self.end = end;
@@ -72,11 +84,13 @@ impl Current {
         let upper = text.to_ascii_uppercase();
         match upper.as_str() {
             "INSERT" | "UPDATE" | "DELETE" | "MERGE" => self.writes = true,
+            // In PostgreSQL `replace(…)` is a function; in SQLite it's also a statement.
+            "REPLACE" if self.dialect == Dialect::Sqlite => self.writes = true,
             "RETURNING" => self.returning = true,
             "STDIN" | "STDOUT" if paren_depth == 0 => self.client_copy = true,
             _ => {}
         }
-        if paren_depth == 0 && self.creates_routine() {
+        if paren_depth == 0 && self.has_body() {
             match upper.as_str() {
                 "BEGIN" => self.begin_depth += 1,
                 "CASE" if self.begin_depth > 0 => self.begin_depth += 1,
@@ -89,23 +103,58 @@ impl Current {
         }
     }
 
-    /// `CREATE [OR REPLACE] FUNCTION | PROCEDURE`.
-    fn creates_routine(&self) -> bool {
+    /// Whether a `BEGIN` here opens a body that semicolons don't end:
+    /// PostgreSQL's `CREATE [OR REPLACE] FUNCTION | PROCEDURE` (`BEGIN ATOMIC`),
+    /// SQLite's `CREATE [TEMP] TRIGGER`.
+    fn has_body(&self) -> bool {
         let lead: Vec<&str> = self.lead.iter().map(String::as_str).collect();
-        matches!(
-            lead.as_slice(),
-            ["CREATE", "FUNCTION" | "PROCEDURE", ..] | ["CREATE", "OR", "REPLACE", "FUNCTION" | "PROCEDURE", ..]
-        )
+        match self.dialect {
+            Dialect::Postgres => matches!(
+                lead.as_slice(),
+                ["CREATE", "FUNCTION" | "PROCEDURE", ..] | ["CREATE", "OR", "REPLACE", "FUNCTION" | "PROCEDURE", ..]
+            ),
+            Dialect::Sqlite => matches!(lead.as_slice(), ["CREATE", "TRIGGER", ..] | ["CREATE", "TEMP" | "TEMPORARY", "TRIGGER", ..]),
+        }
     }
 
     fn finish(&mut self, out: &mut Vec<Statement>) {
         if let Some(start) = self.start {
             out.push(Statement { range: start..self.end, info: self.info() });
         }
-        *self = Current::default();
+        *self = Current::new(self.dialect);
     }
 
     fn info(&self) -> Info {
+        match self.dialect {
+            Dialect::Postgres => self.postgres_info(),
+            Dialect::Sqlite => self.sqlite_info(),
+        }
+    }
+
+    fn sqlite_info(&self) -> Info {
+        let first = self.lead.first().map_or("", String::as_str);
+        let may_return_rows = match first {
+            "SELECT" | "WITH" | "VALUES" | "PRAGMA" | "EXPLAIN" => true,
+            "INSERT" | "UPDATE" | "DELETE" | "REPLACE" => self.returning,
+            _ => false,
+        };
+        let plain_read = match first {
+            "SELECT" | "VALUES" => true,
+            "WITH" => !self.writes,
+            _ => false,
+        };
+        let changes_catalog = matches!(first, "CREATE" | "ALTER" | "DROP" | "ATTACH" | "DETACH");
+        let writes_rows = matches!(first, "INSERT" | "UPDATE" | "DELETE" | "REPLACE") || first == "WITH" && self.writes;
+        let tx = match first {
+            "SAVEPOINT" => TxEffect::Savepoint,
+            "RELEASE" => TxEffect::Release,
+            // `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE]`, `END`, `ROLLBACK [TO]` read as PostgreSQL's do.
+            _ => tx_effect(&self.lead),
+        };
+        Info { tx, may_return_rows, plain_read, refused: None, writes_rows, changes_catalog }
+    }
+
+    fn postgres_info(&self) -> Info {
         let first = self.lead.first().map_or("", String::as_str);
         let may_return_rows = match first {
             "SELECT" | "WITH" | "VALUES" | "TABLE" | "SHOW" | "EXPLAIN" | "FETCH" | "EXECUTE" | "CALL" => true,
@@ -123,7 +172,8 @@ impl Current {
             _ => None,
         };
         let changes_catalog = matches!(first, "CREATE" | "ALTER" | "DROP" | "IMPORT");
-        Info { tx: tx_effect(&self.lead), may_return_rows, plain_read, refused, changes_catalog }
+        let writes_rows = matches!(first, "INSERT" | "UPDATE" | "DELETE" | "MERGE") || first == "WITH" && self.writes;
+        Info { tx: tx_effect(&self.lead), may_return_rows, plain_read, refused, writes_rows, changes_catalog }
     }
 }
 
@@ -222,15 +272,91 @@ fn skip_dollar_quote(b: &[u8], i: usize, tag: &[u8]) -> usize {
 pub fn split(sql: &str, dialect: Dialect) -> Vec<Statement> {
     match dialect {
         Dialect::Postgres => split_postgres(sql),
-        // SQLite's own rules (brackets, backticks, trigger bodies) come with its query editor (SQLite phase 3).
-        Dialect::Sqlite => split_postgres(sql),
+        Dialect::Sqlite => split_sqlite(sql),
     }
+}
+
+/// Past a quoted name opened at `i` and closed by `close`, which doubled stays inside it.
+fn skip_until(b: &[u8], mut i: usize, close: u8) -> usize {
+    i += 1;
+    while i < b.len() {
+        if b[i] != close {
+            i += 1;
+        } else if b.get(i + 1) == Some(&close) && close != b']' {
+            i += 2;
+        } else {
+            return i + 1;
+        }
+    }
+    b.len()
+}
+
+fn split_sqlite(sql: &str) -> Vec<Statement> {
+    let b = sql.as_bytes();
+    let mut out = Vec::new();
+    let mut current = Current::new(Dialect::Sqlite);
+    let mut parens = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let start = i;
+        match c {
+            _ if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                i = b[i..].iter().position(|&c| c == b'\n').map_or(b.len(), |n| i + n);
+                continue;
+            }
+            // Block comments don't nest, and an unterminated one ends the text.
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = b[i + 2..].windows(2).position(|w| w == b"*/").map_or(b.len(), |n| i + 2 + n + 2);
+                continue;
+            }
+            b';' if parens == 0 && current.begin_depth == 0 => {
+                if current.start.is_some() {
+                    current.end = i + 1;
+                }
+                current.finish(&mut out);
+                i += 1;
+                continue;
+            }
+            b'\'' => i = skip_string(b, i, false),
+            b'"' => i = skip_until(b, i, b'"'),
+            b'`' => i = skip_until(b, i, b'`'),
+            b'[' => i = skip_until(b, i, b']'),
+            b'(' => {
+                parens += 1;
+                i += 1;
+            }
+            b')' => {
+                parens = parens.saturating_sub(1);
+                i += 1;
+            }
+            _ if starts_word(c) => {
+                while i < b.len() && in_word(b[i]) {
+                    i += 1;
+                }
+                current.word(&sql[start..i], parens);
+            }
+            _ if c.is_ascii_digit() => {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.') {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+        current.token(start, i);
+    }
+    current.finish(&mut out);
+    out
 }
 
 fn split_postgres(sql: &str) -> Vec<Statement> {
     let b = sql.as_bytes();
     let mut out = Vec::new();
-    let mut current = Current::default();
+    let mut current = Current::new(Dialect::Postgres);
     let mut parens = 0usize;
     let mut i = 0;
     while i < b.len() {
@@ -404,7 +530,8 @@ pub fn next_state(state: TxState, effect: TxEffect, outcome: Outcome) -> TxState
             TxEffect::Commit { chain: true } | TxEffect::Rollback { chain: true } => Open,
             TxEffect::Commit { chain: false } | TxEffect::Rollback { chain: false } | TxEffect::PrepareTransaction => Idle,
             TxEffect::RollbackTo if state == Aborted => Open,
-            TxEffect::RollbackTo | TxEffect::None => state,
+            // SQLite's sessions read the state from the connection instead.
+            TxEffect::RollbackTo | TxEffect::None | TxEffect::Savepoint | TxEffect::Release => state,
         },
         // A COMMIT or PREPARE TRANSACTION that fails ends the transaction.
         Outcome::Failed { .. } if matches!(effect, TxEffect::Commit { .. } | TxEffect::PrepareTransaction) => Idle,
@@ -655,5 +782,79 @@ mod tests {
         assert!(rolled_back_instead(Aborted, TxEffect::PrepareTransaction, ok));
         assert!(!rolled_back_instead(Open, commit, ok));
         assert!(!rolled_back_instead(Aborted, rollback, ok));
+    }
+
+    fn sqlite(sql: &str) -> Vec<&str> {
+        split(sql, Dialect::Sqlite).into_iter().map(|s| &sql[s.range]).collect()
+    }
+
+    fn sqlite_info(sql: &str) -> Info {
+        split(sql, Dialect::Sqlite)[0].info
+    }
+
+    #[test]
+    fn sqlite_quotes_hide_semicolons() {
+        assert_eq!(sqlite("select 'a;b'; select \"c;\"\"d\"; select [e;f]; select `g;``h`; select 1"), [
+            "select 'a;b';",
+            "select \"c;\"\"d\";",
+            "select [e;f];",
+            "select `g;``h`;",
+            "select 1"
+        ]);
+        // A bracket doesn't double; backslashes are plain characters; x'' is a blob.
+        assert_eq!(sqlite(r"select [a]]; select 'b\'; select x'00;'"), ["select [a]];", r"select 'b\';", "select x'00;'"]);
+    }
+
+    #[test]
+    fn sqlite_has_no_dollar_quotes_or_nested_comments() {
+        assert_eq!(sqlite("select $a; select $$b"), ["select $a;", "select $$b"]);
+        assert_eq!(sqlite("/* a /* b */ select 1; */ select 2"), ["select 1;", "*/ select 2"]);
+        assert_eq!(sqlite("select 1; /* open"), ["select 1;"]);
+    }
+
+    #[test]
+    fn sqlite_trigger_body_is_one_statement() {
+        let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN
+            UPDATE b SET n = CASE WHEN new.x > 0 THEN 1 ELSE 0 END;
+            INSERT INTO c VALUES (CASE new.y WHEN 1 THEN 'a' END);
+            SELECT RAISE(ABORT, 'no') WHERE new.z;
+        END;";
+        assert_eq!(sqlite(&format!("{trigger} select 9;")), [trigger, "select 9;"]);
+        let temp = "create temp trigger if not exists t before delete on a when old.x = 1 begin delete from b; end;";
+        assert_eq!(sqlite(&format!("{temp}select 1")), [temp, "select 1"]);
+        // A name quoted `end` doesn't close it; BEGIN elsewhere is a transaction.
+        let quoted = "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET [end] = 1; END;";
+        assert_eq!(sqlite(quoted), [quoted]);
+        assert_eq!(sqlite("BEGIN; CREATE TABLE begin_x (a); END;"), ["BEGIN;", "CREATE TABLE begin_x (a);", "END;"]);
+    }
+
+    #[test]
+    fn sqlite_classifies_statements() {
+        for (sql, effect) in [
+            ("BEGIN", TxEffect::Begin),
+            ("BEGIN IMMEDIATE TRANSACTION", TxEffect::Begin),
+            ("begin exclusive", TxEffect::Begin),
+            ("END TRANSACTION", TxEffect::Commit { chain: false }),
+            ("COMMIT", TxEffect::Commit { chain: false }),
+            ("ROLLBACK", TxEffect::Rollback { chain: false }),
+            ("ROLLBACK TO SAVEPOINT s", TxEffect::RollbackTo),
+            ("rollback transaction to s", TxEffect::RollbackTo),
+            ("SAVEPOINT s", TxEffect::Savepoint),
+            ("RELEASE SAVEPOINT s", TxEffect::Release),
+            ("select 1", TxEffect::None),
+        ] {
+            assert_eq!(sqlite_info(sql).tx, effect, "{sql}");
+        }
+        for ddl in ["ATTACH 'x.db' AS x", "DETACH x", "create view v as select 1", "drop table t", "ALTER TABLE t ADD c"] {
+            assert!(sqlite_info(ddl).changes_catalog, "{ddl}");
+        }
+        assert!(sqlite_info("PRAGMA table_info(t)").may_return_rows);
+        assert!(!sqlite_info("PRAGMA journal_mode = WAL").plain_read);
+        assert!(sqlite_info("replace into t values (1) returning *").may_return_rows);
+        assert!(!sqlite_info("with q as (select 1) replace into t select * from q").plain_read);
+        // replace() reads as a write too, which only means a limit won't stop it early.
+        assert!(!sqlite_info("with q as (select replace('a', 'b', 'c')) select * from q").plain_read);
+        assert!(sqlite_info("select 1").plain_read);
+        assert!(sqlite_info("COPY t FROM STDIN").refused.is_none(), "not SQL SQLite knows, so SQLite reports it");
     }
 }

@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
 
-use super::model::{IndexInfo, RowCount, SchemaObjects, TableInfo, TriggerInfo, ViewInfo};
+use super::model::{
+    CatalogColumn, CatalogFunction, CatalogRelation, CatalogSchema, CompletionCatalog, IndexInfo, RelationKind, RowCount, SchemaObjects, TableInfo,
+    TriggerInfo, ViewInfo,
+};
 use crate::sql::quote_ident;
 
 /// How long one table's `count(*)` may run before its Rows cell stays blank.
@@ -27,6 +30,80 @@ pub async fn list_databases(pool: &SqlitePool) -> Result<Vec<String>, String> {
         .fetch_all(pool)
         .await
         .map_err(err)
+}
+
+/// Whether SQLite would read `name` as written: a plain identifier that isn't
+/// one of its keywords. Otherwise completion inserts it quoted.
+fn plain_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let simple = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    // SAFETY: a pure lookup in SQLite's keyword table, over the given bytes.
+    simple && unsafe { libsqlite3_sys::sqlite3_keyword_check(name.as_ptr().cast(), name.len() as i32) } == 0
+}
+
+fn quoted(name: &str) -> Option<String> {
+    (!plain_name(name)).then(|| quote_ident(name))
+}
+
+/// SQLite's functions: one entry per name and number of arguments, which is
+/// all `pragma_function_list` says about them. Their names go in bare: SQLite
+/// reads `replace(` or `like(` as a call even though they're keywords.
+async fn catalog_functions(conn: &mut SqliteConnection) -> Result<Vec<CatalogFunction>, String> {
+    let rows: Vec<(String, i64, bool)> = sqlx::query_as("SELECT name, narg, max(builtin) FROM pragma_function_list GROUP BY name, narg ORDER BY name, narg")
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, narg, builtin)| {
+            let (arguments, max_args, variadic) = match narg {
+                n if n < 0 => ("…".to_string(), 1, true),
+                n => ((1..=n).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(", "), n as i32, false),
+            };
+            let min_args = if variadic { 0 } else { max_args };
+            CatalogFunction { quoted: None, name, arguments, result: None, min_args, max_args, variadic, system: builtin }
+        })
+        .collect())
+}
+
+/// What code completion knows: every database's tables, views and columns,
+/// with `database` first in the search order, and SQLite's functions, which
+/// belong to no database and are listed under `main`.
+pub async fn completion_catalog(pool: &SqlitePool, database: &str) -> Result<CompletionCatalog, String> {
+    let mut conn = pool.acquire().await.map_err(err)?;
+    let databases: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq")
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(err)?;
+    let mut schemas = Vec::new();
+    for name in &databases {
+        let listed: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT name, type FROM pragma_table_list WHERE schema = ?1 AND name NOT IN {CATALOG} ORDER BY name"
+        )))
+        .bind(name)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(err)?;
+        let mut relations = Vec::new();
+        for (table, kind) in listed {
+            // A view over a dropped table can't be read; it's listed without columns.
+            let columns: Vec<(String, String)> = sqlx::query_as("SELECT name, type FROM pragma_table_xinfo(?1, ?2) WHERE hidden <> 1 ORDER BY cid")
+                .bind(&table)
+                .bind(name)
+                .fetch_all(&mut *conn)
+                .await
+                .unwrap_or_default();
+            let columns = columns.into_iter().map(|(column, data_type)| CatalogColumn { quoted: quoted(&column), name: column, data_type }).collect();
+            let kind = if kind == "view" { RelationKind::View } else { RelationKind::Table };
+            relations.push(CatalogRelation { quoted: quoted(&table), name: table, kind, columns });
+        }
+        let functions = if name == "main" { catalog_functions(&mut conn).await? } else { Vec::new() };
+        schemas.push(CatalogSchema { quoted: quoted(name), name: name.clone(), relations, functions });
+    }
+    let mut search_path: Vec<String> = databases.iter().filter(|d| d.eq_ignore_ascii_case(database)).cloned().collect();
+    search_path.extend(databases.iter().filter(|d| !d.eq_ignore_ascii_case(database)).cloned());
+    Ok(CompletionCatalog { search_path, schemas, ignore_case: true })
 }
 
 /// The catalog tables themselves aren't listed: they're what every list reads.
@@ -327,6 +404,35 @@ mod tests {
         let mut config = sample_sqlite("s", &dir.path().join("main.db").to_string_lossy());
         config.attached = vec![AttachedDatabase { alias: "other".into(), path: dir.path().join("other.db").to_string_lossy().into() }];
         (dir, pool(&config))
+    }
+
+    #[tokio::test]
+    async fn the_completion_catalog_covers_every_database_and_quotes_keywords() {
+        let (_dir, pool) = fixture().await;
+        let mut conn = pool.acquire().await.unwrap();
+        sqlx::raw_sql("CREATE TABLE \"Mixed Case\" (\"order\" TEXT, Ok INTEGER, [two words])").execute(&mut *conn).await.unwrap();
+        drop(conn);
+
+        let catalog = completion_catalog(&pool, "other").await.unwrap();
+        assert!(catalog.ignore_case);
+        assert_eq!(catalog.search_path, ["other", "main"], "the tab's database is searched first");
+        let main = &catalog.schemas[0];
+        let names: Vec<_> = main.relations.iter().map(|r| r.name.as_str()).collect();
+        assert!(names.contains(&"plain") && names.contains(&"names") && !names.contains(&"sqlite_schema"), "{names:?}");
+        assert_eq!(main.relations.iter().find(|r| r.name == "names").unwrap().kind, RelationKind::View);
+        let mixed = main.relations.iter().find(|r| r.name == "Mixed Case").unwrap();
+        assert_eq!(mixed.quoted.as_deref(), Some("\"Mixed Case\""));
+        let columns: Vec<_> = mixed.columns.iter().map(|c| (c.name.as_str(), c.quoted.as_deref(), c.data_type.as_str())).collect();
+        assert_eq!(columns, [("order", Some("\"order\""), "TEXT"), ("Ok", None, "INTEGER"), ("two words", Some("\"two words\""), "")]);
+        let other = &catalog.schemas[1];
+        assert_eq!((other.name.as_str(), other.relations.len(), other.functions.len()), ("other", 2, 0));
+
+        let substr: Vec<_> = main.functions.iter().filter(|f| f.name == "substr").map(|f| (f.min_args, f.max_args)).collect();
+        assert_eq!(substr, [(2, 2), (3, 3)]);
+        let printf = main.functions.iter().find(|f| f.name == "printf").unwrap();
+        assert!(printf.variadic && printf.min_args == 0 && printf.system);
+        let replace = main.functions.iter().find(|f| f.name == "replace").unwrap();
+        assert_eq!(replace.quoted, None, "a keyword, but a call reads it bare");
     }
 
     #[tokio::test]

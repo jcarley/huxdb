@@ -39,7 +39,7 @@ describe("capabilities", () => {
     expect(sqlite.tableColumns).toEqual(["rows", "kind", "systemTable"]);
     expect(sqlite.viewColumns).toEqual(["systemView"]);
     expect(sqlite.countsRows).toBe(true);
-    expect(sqlite.tabKinds).toEqual(["data"]);
+    expect(sqlite.tabKinds).toEqual(["data", "query"]);
     expect(sqlite.stopRollsBackWrites).toBe(true);
     expect(capabilities("postgres").stopRollsBackWrites).toBe(false);
     expect(capabilities("postgres").tabKinds).toEqual(["table", "view", "data", "query", "diagram"]);

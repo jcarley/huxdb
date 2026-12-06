@@ -16,6 +16,7 @@ import * as api from "../lib/api";
 import { describeFailure } from "../lib/dataErrors";
 import { andWith, conditionNode, isComplete, newGroup, removeNode, sameFilter } from "../lib/filterTree";
 import type { DataSource, DataSpec, DataTarget, EditBatch, FilterGroup } from "../lib/types";
+import { useQueryEditor } from "./queryEditor";
 import type { DesignerTab } from "./tabs";
 
 export type Value = string | null;
@@ -171,9 +172,16 @@ export const useDataEditor = create<DataEditorState>((set, get) => {
    * transaction ends the tab's transaction state; its pending edits stay. */
   const failure = (id: string, err: unknown): Partial<DataEditor> => {
     const self = get().editors[id];
-    const holders = Object.entries(get().editors)
-      .filter(([other, e]) => other !== id && e.inTransaction && e.tab.connectionId === self?.tab.connectionId)
-      .map(([, e]) => e.tab.name ?? "");
+    const connectionId = self?.tab.connectionId;
+    // SQLite has one writer per file: a query tab's open transaction blocks a data tab too.
+    const holders = [
+      ...Object.entries(get().editors)
+        .filter(([other, e]) => other !== id && e.inTransaction && e.tab.connectionId === connectionId)
+        .map(([, e]) => e.tab.name ?? ""),
+      ...Object.values(useQueryEditor.getState().editors)
+        .filter((q) => q.tx !== "idle" && q.tab.connectionId === connectionId)
+        .map((q) => q.tab.name ?? ""),
+    ];
     const { notice = null, error = null, transactionEnded } = describeFailure(api.errorMessage(err), holders);
     return { notice, error, ...(transactionEnded ? { inTransaction: false } : {}) };
   };

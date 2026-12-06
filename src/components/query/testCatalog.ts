@@ -1,6 +1,7 @@
 // A small catalog and an editor state for the query editor's tests.
 
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
+import type { SQLDialect } from "@codemirror/lang-sql";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import type { CatalogColumn, CatalogFunction, CatalogRelation, CompletionCatalog, RelationKind } from "../../lib/types";
@@ -19,6 +20,7 @@ export const fn = (name: string, args: string, result: string | undefined, min: 
 
 export const catalog: CompletionCatalog = {
   searchPath: ["pg_catalog", "public"],
+  ignoreCase: false,
   schemas: [
     {
       name: "pg_catalog",
@@ -54,11 +56,31 @@ export const catalog: CompletionCatalog = {
   ],
 };
 
+/** A SQLite file with one attached database, as `completion_catalog` reads it: the tab's database
+ * first in the search order, functions under main only, names that ignore case. */
+export const sqliteCatalog: CompletionCatalog = {
+  searchPath: ["main", "Sales"],
+  ignoreCase: true,
+  schemas: [
+    {
+      name: "main",
+      relations: [
+        relation("Customers", "table", [column("Id", "INTEGER"), column("full name", "TEXT", '"full name"'), column("order", "", '"order"')]),
+        relation("recent", "view", [column("Id", "INTEGER")]),
+        // Words lang-sql's SQLite dialect lists as shell builtins.
+        relation("log", "table", [column("mode", "TEXT"), column("changes", "INTEGER")]),
+      ],
+      functions: [fn("substr", "arg1, arg2", undefined, 2, 2), fn("substr", "arg1, arg2, arg3", undefined, 3, 3), fn("printf", "…", undefined, 0, 1, true)].map((f) => ({ ...f, system: true })),
+    },
+    { name: "Sales", relations: [relation("invoices", "table", [column("total", "REAL"), column("customer_id", "INTEGER")])], functions: [] },
+  ],
+};
+
 /** A fully parsed state, with `|` marking the cursor. */
-export function stateAt(marked: string): { state: EditorState; pos: number } {
+export function stateAt(marked: string, dialect: SQLDialect = PostgreSQL): { state: EditorState; pos: number } {
   const pos = marked.indexOf("|");
   const doc = marked.replace("|", "");
-  const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [sql({ dialect: PostgreSQL })] });
+  const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [sql({ dialect })] });
   ensureSyntaxTree(state, doc.length, 1e6);
   return { state, pos };
 }

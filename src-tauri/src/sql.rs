@@ -9,6 +9,15 @@ pub enum Dialect {
     Sqlite,
 }
 
+impl Dialect {
+    pub fn of(engine: crate::connections::model::Engine) -> Self {
+        match engine {
+            crate::connections::model::Engine::Postgres => Dialect::Postgres,
+            crate::connections::model::Engine::Sqlite => Dialect::Sqlite,
+        }
+    }
+}
+
 /// Quotes an identifier, always, so case and special characters survive.
 pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))

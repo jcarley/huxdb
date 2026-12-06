@@ -84,6 +84,7 @@ describe("signatureAt", () => {
   it("caps what it shows", () => {
     const many = {
       searchPath: ["public"],
+      ignoreCase: false,
       schemas: [{ name: "public", relations: [], functions: Array.from({ length: 9 }, () => fn("f", "a", "x", 1, 1)) }],
     };
     const shown = signatureAt(stateAt("SELECT f(|)").state, buildIndex(many));

@@ -8,6 +8,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { CirclePlay, FileInput, FileOutput, OctagonX, Play, RefreshCw, Save, SaveAll, Settings2, X } from "lucide-react";
 import * as api from "../../lib/api";
 import { catalogKey, useCompletionCatalog } from "../../stores/completionCatalog";
+import { useCapabilities } from "../../stores/connections";
 import { useQueryEditor } from "../../stores/queryEditor";
 import type { QueryEditor as Editor } from "../../stores/queryEditor";
 import { useQueryPrefs } from "../../stores/queryPrefs";
@@ -23,10 +24,10 @@ import { currentScope, statementHighlight } from "./statementHighlight";
 const MIN_PANEL = 80;
 
 /** Editor extensions for one tab: the highlight, completion, Tab to indent, Cmd+Return to run and Cmd+S to save. */
-function queryExtensions(id: string, dialect: SQLDialect) {
+function queryExtensions(id: string, connectionId: string, dialect: SQLDialect) {
   const { run } = useQueryEditor.getState();
   return [
-    statementHighlight,
+    statementHighlight(connectionId),
     completionCompartment.of(completionExtension({ ...useQueryPrefs.getState(), dialect })),
     keymap.of([indentWithTab]),
     // Ahead of the default keymap, where Mod-Enter inserts a line.
@@ -68,9 +69,12 @@ function queryExtensions(id: string, dialect: SQLDialect) {
 }
 
 /** Database and schema selects. The connection is fixed; the two lock during a
- * transaction, since a new database needs a new connection and a rollback would undo a schema. */
+ * transaction, since a new database needs a new connection and a rollback would undo a schema.
+ * Without schemas (SQLite) there's one select, of the attached databases, which changes only
+ * completion's default and a saved query's: every one is attached to the tab's connection. */
 function TargetSelects({ id, editor }: { id: string; editor: Editor }) {
   const { connectionId, database, schema } = editor.tab;
+  const { schemaLevel } = useCapabilities(connectionId);
   const [databases, setDatabases] = useState<string[]>([]);
   const [schemas, setSchemas] = useState<string[]>([]);
   const locked = editor.tx !== "idle" || editor.runId !== null;
@@ -84,12 +88,13 @@ function TargetSelects({ id, editor }: { id: string; editor: Editor }) {
   }, [connectionId]);
 
   useEffect(() => {
+    if (!schemaLevel) return;
     let current = true;
     api.listSchemas(connectionId, database).then((list) => current && setSchemas(list)).catch(() => {});
     return () => {
       current = false;
     };
-  }, [connectionId, database]);
+  }, [connectionId, database, schemaLevel]);
 
   const retarget = (nextDatabase: string, nextSchema: string) => {
     useQueryEditor.getState().setTarget(id, nextDatabase, nextSchema);
@@ -101,17 +106,26 @@ function TargetSelects({ id, editor }: { id: string; editor: Editor }) {
 
   return (
     <>
-      <select className="select select-sm w-44" aria-label="Database" title="Database" value={database} disabled={locked} onChange={(e) => retarget(e.target.value, "")}>
+      <select
+        className="select select-sm w-44"
+        aria-label="Database"
+        title="Database"
+        value={database}
+        disabled={locked}
+        onChange={(e) => retarget(e.target.value, schemaLevel ? "" : e.target.value)}
+      >
         {withCurrent(databases, database).map((name) => (
           <option key={name}>{name}</option>
         ))}
       </select>
-      <select className="select select-sm w-44" aria-label="Schema" title="Schema" value={schema} disabled={locked} onChange={(e) => retarget(database, e.target.value)}>
-        <option value="">Default schema</option>
-        {withCurrent(schemas, schema).map((name) => (
-          <option key={name}>{name}</option>
-        ))}
-      </select>
+      {schemaLevel && (
+        <select className="select select-sm w-44" aria-label="Schema" title="Schema" value={schema} disabled={locked} onChange={(e) => retarget(database, e.target.value)}>
+          <option value="">Default schema</option>
+          {withCurrent(schemas, schema).map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      )}
     </>
   );
 }
@@ -227,11 +241,13 @@ export function QueryEditor({ id }: { id: string }) {
   const setSql = useQueryEditor((s) => s.setSql);
   const connectionId = editor?.tab.connectionId ?? "";
   const dialect = useSqlDialect(connectionId);
-  const [extensions] = useState(() => queryExtensions(id, dialect));
+  const [extensions] = useState(() => queryExtensions(id, connectionId, dialect));
   const completion = useQueryPrefs((s) => s.completion);
   const upperCaseKeywords = useQueryPrefs((s) => s.upperCaseKeywords);
   const database = editor?.tab.database ?? "";
-  const schema = editor?.tab.schema ?? "";
+  // Without schemas (SQLite) the tab's database leads the catalog's own search order.
+  const { schemaLevel } = useCapabilities(connectionId);
+  const schema = schemaLevel ? (editor?.tab.schema ?? "") : "";
   const catalog = useCompletionCatalog((s) => s.entries[catalogKey(connectionId, database)]?.catalog);
   const [panelHeight, setPanelHeight] = useState(280);
   const container = useRef<HTMLDivElement>(null);

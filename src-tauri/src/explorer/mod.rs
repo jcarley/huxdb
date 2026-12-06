@@ -7,7 +7,7 @@ mod sqlite;
 pub mod sessions;
 
 use model::{IndexInfo, RowCount, SchemaObjects, TableInfo, TriggerInfo, ViewInfo};
-use postgres::CompletionCatalog;
+use model::CompletionCatalog;
 use sessions::SessionManager;
 use tauri::State;
 
@@ -60,7 +60,7 @@ pub async fn completion_catalog(
 ) -> Result<CompletionCatalog, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::completion_catalog(&pool).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::completion_catalog(&pool, &database).await,
     }
 }
 

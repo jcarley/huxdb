@@ -11,9 +11,12 @@ interface IndexedSchema {
 }
 
 export interface CatalogIndex {
+  /** Keyed by `key(name)`, as are each schema's relations and functions. */
   schemas: Map<string, IndexedSchema>;
-  /** Schemas searched for an unqualified name, in order. */
+  /** Schemas searched for an unqualified name, in order, as keys. */
   scope: string[];
+  /** A name as the maps hold it: as is, or lower-cased where names ignore case. */
+  key: (name: string) => string;
 }
 
 /** A column as far as it's known: the columns of a CTE or subquery have no type here. */
@@ -26,26 +29,34 @@ export function searchScope(catalog: CompletionCatalog, schema = ""): string[] {
   return schema ? [...new Set(["pg_catalog", schema, "public"])] : catalog.searchPath;
 }
 
+export const exactKey = (name: string) => name;
+// SQLite folds ASCII letters only.
+const ignoringCase = (name: string) => name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase());
+
 export function buildIndex(catalog: CompletionCatalog, schema = ""): CatalogIndex {
+  const key = catalog.ignoreCase ? ignoringCase : exactKey;
   const schemas = new Map<string, IndexedSchema>();
   for (const s of catalog.schemas) {
     const functions = new Map<string, CatalogFunction[]>();
     for (const f of s.functions) {
-      const overloads = functions.get(f.name);
+      const overloads = functions.get(key(f.name));
       if (overloads) overloads.push(f);
-      else functions.set(f.name, [f]);
+      else functions.set(key(f.name), [f]);
     }
-    schemas.set(s.name, { schema: s, relations: new Map(s.relations.map((r) => [r.name, r])), functions });
+    schemas.set(key(s.name), { schema: s, relations: new Map(s.relations.map((r) => [key(r.name), r])), functions });
   }
-  return { schemas, scope: searchScope(catalog, schema) };
+  return { schemas, scope: searchScope(catalog, schema).map(key), key };
 }
+
+/** A schema by name. */
+export const findSchema = (index: CatalogIndex, name: string) => index.schemas.get(index.key(name));
 
 /** A relation by bare or qualified name. */
 export function findRelation(index: CatalogIndex, path: string[]): CatalogRelation | null {
-  if (path.length === 2) return index.schemas.get(path[0])?.relations.get(path[1]) ?? null;
+  if (path.length === 2) return findSchema(index, path[0])?.relations.get(index.key(path[1])) ?? null;
   if (path.length !== 1) return null;
   for (const name of index.scope) {
-    const relation = index.schemas.get(name)?.relations.get(path[0]);
+    const relation = index.schemas.get(name)?.relations.get(index.key(path[0]));
     if (relation) return relation;
   }
   return null;
@@ -53,9 +64,9 @@ export function findRelation(index: CatalogIndex, path: string[]): CatalogRelati
 
 /** Overloads by bare name across the search path, as PostgreSQL considers them, or by qualified name. */
 export function findFunctions(index: CatalogIndex, path: string[]): CatalogFunction[] {
-  if (path.length === 2) return index.schemas.get(path[0])?.functions.get(path[1]) ?? [];
+  if (path.length === 2) return findSchema(index, path[0])?.functions.get(index.key(path[1])) ?? [];
   if (path.length !== 1) return [];
-  return index.scope.flatMap((name) => index.schemas.get(name)?.functions.get(path[0]) ?? []);
+  return index.scope.flatMap((name) => index.schemas.get(name)?.functions.get(index.key(path[0])) ?? []);
 }
 
 function withAliases(columns: KnownColumn[], aliases: string[] | undefined): KnownColumn[] {

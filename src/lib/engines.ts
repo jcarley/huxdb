@@ -24,6 +24,8 @@ export interface EngineCapabilities {
   /** Whether the tree has a schema level. Without one (SQLite), a database's
    * row is also its schema: its node ref has `schema` equal to `database`. */
   schemaLevel: boolean;
+  /** The database a query tab starts in when nothing chose one; null for the profile's own. */
+  defaultDatabase: string | null;
   /** A schema's groups in the object tree, in order. */
   treeGroups: readonly ObjectGroup[];
   tableColumns: readonly TableColumnKey[];
@@ -48,6 +50,7 @@ export interface EngineCapabilities {
 const POSTGRES: EngineCapabilities = {
   label: "PostgreSQL",
   schemaLevel: true,
+  defaultDatabase: null,
   treeGroups: ["tables", "views", "materializedViews", "functions"],
   tableColumns: ["rows", "oid", "owner", "systemTable", "comment"],
   viewColumns: ["oid", "owner", "systemView", "comment"],
@@ -69,11 +72,12 @@ export const SQLITE_TYPES: readonly string[] = ["INTEGER", "TEXT", "REAL", "BLOB
 const SQLITE: EngineCapabilities = {
   label: "SQLite",
   schemaLevel: false,
+  defaultDatabase: "main",
   treeGroups: ["tables", "views", "indexes", "triggers"],
   tableColumns: ["rows", "kind", "systemTable"],
   viewColumns: ["systemView"],
-  // The rest come with their SQLite phases (3 to 7).
-  tabKinds: ["data"],
+  // The rest come with their SQLite phases (4 to 7).
+  tabKinds: ["data", "query"],
   stopRollsBackWrites: true,
   textMatchNote: "Ignores case for ASCII letters only (A–Z), as SQLite's LIKE does.",
   countsRows: true,

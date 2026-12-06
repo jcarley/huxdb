@@ -89,6 +89,11 @@ export function useEngine(connectionId: string): Engine {
   return useConnections((s) => s.connections.find((c) => c.id === connectionId)?.engine ?? "postgres");
 }
 
+/** What the UI offers for a connection's engine, outside React. */
+export function capabilitiesOf(connectionId: string): EngineCapabilities {
+  return capabilities(useConnections.getState().connections.find((c) => c.id === connectionId)?.engine ?? "postgres");
+}
+
 /** What the UI offers for a connection's engine. */
 export function useCapabilities(connectionId: string): EngineCapabilities {
   return capabilities(useEngine(connectionId));

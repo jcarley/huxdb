@@ -3,7 +3,7 @@
 
 import { create } from "zustand";
 import { useCompletionCatalog } from "./completionCatalog";
-import { useConnections } from "./connections";
+import { capabilitiesOf, useConnections } from "./connections";
 import { nodeKey } from "./explorer";
 import { sameSource } from "../lib/queryFiles";
 import type { QuerySource } from "../lib/queryFiles";
@@ -158,6 +158,8 @@ export const useTabs = create<TabsState>((set, get) => ({
   // Not `openDesigner`: a query's name doesn't identify it, so a new tab must not
   // focus a saved query that happens to be called "Query 3".
   openQuery: ({ connectionId, database, schema }) => {
+    // Without schemas (SQLite) a database's schema is itself, even from a connection node.
+    if (!capabilitiesOf(connectionId).schemaLevel) schema = database;
     const tab: DesignerTab = { id: crypto.randomUUID(), kind: "query", connectionId, database, schema, name: `Query ${++queryCount}` };
     useQueryEditor.getState().open(tab);
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
@@ -190,7 +192,7 @@ export const useTabs = create<TabsState>((set, get) => ({
   },
 
   defaultDatabase: (connectionId) =>
-    useConnections.getState().connections.find((c) => c.id === connectionId)?.database || "postgres",
+    capabilitiesOf(connectionId).defaultDatabase ?? (useConnections.getState().connections.find((c) => c.id === connectionId)?.database || "postgres"),
 
 
   activate: (id) => set({ activeId: id }),

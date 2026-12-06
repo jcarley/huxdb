@@ -46,8 +46,8 @@ const highlight = EditorView.decorations.compute([statements, "selection"], (sta
   return Decoration.set([mark.range(current.from, Math.min(current.to, state.doc.length))]);
 });
 
-/** Asks the backend for the statements, once the text has settled. */
-const splitter = ViewPlugin.fromClass(
+/** Asks the backend for the statements, as the connection's engine splits them, once the text has settled. */
+const splitter = (connectionId: string) => ViewPlugin.fromClass(
   class {
     timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -66,7 +66,7 @@ const splitter = ViewPlugin.fromClass(
 
     async split() {
       const doc = this.view.state.doc;
-      const ranges = await api.querySplit(doc.toString()).catch(() => null);
+      const ranges = await api.querySplit(connectionId, doc.toString()).catch(() => null);
       if (ranges && this.view.state.doc.eq(doc)) this.view.dispatch({ effects: setStatements.of(ranges) });
     }
 
@@ -80,7 +80,7 @@ const theme = EditorView.theme({
   ".cm-current-statement": { backgroundColor: "color-mix(in oklab, var(--color-primary) 9%, transparent)" },
 });
 
-export const statementHighlight: Extension = [statements, highlight, splitter, theme];
+export const statementHighlight = (connectionId: string): Extension => [statements, highlight, splitter(connectionId), theme];
 
 /** What Run covers: the selection, or the statement under the cursor. */
 export function currentScope(view: EditorView): RunScope {

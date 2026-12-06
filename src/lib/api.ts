@@ -142,8 +142,8 @@ export const explainView = (connectionId: string, database: string, definition: 
 
 // Query editor.
 
-/** The statements in `sql`. */
-export const querySplit = (sql: string) => invoke<TextRange[]>("query_split", { sql });
+/** The statements in `sql`, split as the connection's engine does. */
+export const querySplit = (connectionId: string, sql: string) => invoke<TextRange[]>("query_split", { connectionId, sql });
 
 /** Rejects if nothing ran. Otherwise a `run-done` event ends the run: it can arrive after this resolves. */
 export const queryRun = (tabId: string, runId: number, target: QueryTarget, sql: string, scope: RunScope, continueOnError: boolean, onEvent: Channel<QueryEvent>) =>
