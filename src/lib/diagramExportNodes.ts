@@ -5,7 +5,7 @@ import { objectKind, tableKey } from "./diagramDrift";
 import { ICONS, xml } from "./diagramExportTheme";
 import type { ExportTheme, Swatch } from "./diagramExportTheme";
 import type { TableNode } from "./diagramFlow";
-import { headerHeight, isCapped, MAX_ROWS, rowHeight, rowSuffix, rowsTop, tableBox } from "./diagramLayout";
+import { headerHeight, isCapped, MAX_ROWS, rowHeight, rowSuffix, rowsTop, tableBox, typeTail } from "./diagramLayout";
 import type { Measure, Point } from "./diagramLayout";
 import type { DiagramAnnotation, DiagramColor, DiagramColumn, DiagramObjectKind, DiagramOptions, DiagramTable } from "./types";
 
@@ -163,7 +163,7 @@ function drawBox(spec: BoxSpec, options: DiagramOptions, theme: ExportTheme, mea
     const rowMid = y + i * row + row / 2;
     if (c.primaryKey) out.push(icon("key", x + PAD, rowMid - fontSize / 2, fontSize, theme.key));
     else if (foreignKeyColumns.has(c.name)) out.push(icon("link", x + PAD, rowMid - fontSize / 2, fontSize, theme.text, 0.4));
-    const tail = `: ${c.dataType}${rowSuffix(c, options)}`;
+    const tail = `${typeTail(c)}${rowSuffix(c, options)}`;
     const rowWidth = measure(c.name + tail, false, fontSize);
     const size = fitSize(rowWidth, fontSize, rowRoom, 0.6);
     const yy = rowMid + BASELINE * size;

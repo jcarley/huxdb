@@ -31,3 +31,21 @@ export function closeQuestion(kind: "table" | "view" | "data" | "query" | "diagr
   if (kind === "table" || kind === "view" || kind === "diagram") return "save";
   return kind === "query" && textDirty && !textHandled ? "save" : "commit";
 }
+
+/**
+ * Where a saved query opens. Without schemas (SQLite) its database is an alias, which
+ * must still be attached: one the profile no longer attaches opens in `main`, and the
+ * tab says so. An alias matches ignoring case, as SQLite's do.
+ */
+export function savedQueryTarget(
+  connection: { attached: { alias: string }[] } | undefined,
+  schemaLevel: boolean,
+  database: string,
+  schema: string,
+): { database: string; schema: string; notice: string | null } {
+  if (schemaLevel || !connection) return { database, schema, notice: null };
+  const found = ["main", ...connection.attached.map((a) => a.alias)].find((d) => d.toLowerCase() === database.toLowerCase());
+  if (found) return { database: found, schema: found, notice: null };
+  return { database: "main", schema: "main", notice: `This query was saved in ${database}, which this connection no longer attaches, so it opens in main.` };
+}
+

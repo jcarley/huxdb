@@ -50,6 +50,11 @@ describe("drawTable", () => {
     expect(rowTexts(svg)).toEqual([1, 2, 3, 4, 5].map((i) => [`c${i}`, ": integer"]));
   });
 
+  it("draws a column with no declared type (SQLite) without a colon", () => {
+    const { svg } = drawTable(node({ columns: [column("a", { dataType: "" }), column("b", { dataType: "TEXT", notNull: true })] }), { ...options, showNotNull: true }, null, LIGHT_THEME, measure);
+    expect(rowTexts(svg)).toEqual([["a", ""], ["b", ": TEXT NOT NULL"]]);
+  });
+
   it("draws no more than 40 rows in the box of a capped table", () => {
     const n = many(120);
     const { svg, box } = drawTable(n, options, null, LIGHT_THEME, measure);

@@ -56,7 +56,7 @@ interface TabsState {
   openDiagram: (ref: SchemaRef, oids: number[]) => void;
   openSavedDiagram: (connectionId: string, saved: SavedDiagram) => void;
   /** Opens a saved query or an external file, or focuses its tab. */
-  openQuerySource: (ref: SchemaRef, name: string, source: QuerySource, sql: string, stamp: number | null) => void;
+  openQuerySource: (ref: SchemaRef, name: string, source: QuerySource, sql: string, stamp: number | null, notice?: string | null) => void;
   /** Focuses the tab of a saved query or external file; false if none is open. */
   focusSource: (connectionId: string, source: QuerySource) => boolean;
   /** The database a query tab starts in when nothing else says. */
@@ -135,7 +135,10 @@ export const useTabs = create<TabsState>((set, get) => ({
   schemaVersions: {},
 
   openDesigner: (kind, ref, name) => {
-    const { connectionId, database, schema } = ref;
+    const { connectionId, schema } = ref;
+    // Without schemas (SQLite) an object's database is its schema, whatever the caller's tab
+    // was in, so a table opened from a diagram finds the tab opened from the tree.
+    const database = capabilitiesOf(connectionId).schemaLevel ? ref.database : schema;
     const existing =
       name !== null &&
       get().tabs.find(
@@ -177,10 +180,11 @@ export const useTabs = create<TabsState>((set, get) => ({
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   },
 
-  openQuerySource: ({ connectionId, database, schema }, name, source, sql, stamp) => {
+  openQuerySource: ({ connectionId, database, schema }, name, source, sql, stamp, notice = null) => {
     if (get().focusSource(connectionId, source)) return;
+    if (!capabilitiesOf(connectionId).schemaLevel) schema = database;
     const tab: DesignerTab = { id: crypto.randomUUID(), kind: "query", connectionId, database, schema, name, source };
-    useQueryEditor.getState().open(tab, sql, stamp);
+    useQueryEditor.getState().open(tab, sql, stamp, notice);
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   },
 

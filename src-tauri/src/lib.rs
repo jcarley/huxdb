@@ -8,6 +8,7 @@ mod fsutil;
 mod query;
 mod saved_queries;
 mod sql;
+mod sql_sqlite;
 
 use connections::store::ConnectionStore;
 use diagram::store::DiagramStore;

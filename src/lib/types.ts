@@ -752,6 +752,8 @@ export interface DiagramTable {
   signature?: string | null;
   comment: string | null;
   columns: DiagramColumn[];
+  /** What Properties says that the lines can't: SQLite's keys to a missing table. */
+  notes?: string[];
 }
 
 /** One constraint, one line. */
@@ -778,6 +780,8 @@ export interface DiagramForeignKey {
   validated: boolean;
   /** False for `NOT ENFORCED`. */
   enforced: boolean;
+  /** The catalog has no name for it (SQLite), so `name` was made up. */
+  unnamed?: boolean;
 }
 
 /** A view or function (by OID) reading from another object. */
@@ -790,6 +794,8 @@ export interface DiagramStructure {
   tables: DiagramTable[];
   foreignKeys: DiagramForeignKey[];
   dependencies?: DiagramDependency[];
+  /** SQLite: whether the connection checks foreign keys, a connection setting there. */
+  foreignKeysEnforced?: boolean;
 }
 
 /** Where a view column's value comes from. */

@@ -155,3 +155,36 @@ describe("dependencyKey", () => {
     expect(dependencyKey({ dependentOid: 1, sourceOid: 3 }, tables)).toBeUndefined();
   });
 });
+
+describe("SQLite's hashed ids", () => {
+  // Ids are a hash of (alias, name), so a renamed table comes back with another id.
+  const customers = withKind(table(2693743626230044, "customers", [column("id", "INTEGER"), column("note", "")], "main"), "table");
+  const orders = withKind(table(4503599627370495, "orders", [column("id", "INTEGER"), column("customer_id", "")], "main"), "table");
+  const key = { ...fk(1234567890123, "fk_orders_1", orders.oid, customers.oid, ["customer_id"]), unnamed: true };
+
+  it("finds an unchanged diagram clean, a made-up key name included", () => {
+    const saved = structure([customers, orders], [key]);
+    expect(reportCount(compare(saved, saved))).toBe(0);
+  });
+
+  it("ignores what only SQLite's answer carries: notes, unnamed keys, the connection's key checks", () => {
+    const saved = structure([customers, orders], [{ ...key, unnamed: false }]);
+    const current = { ...structure([{ ...customers, notes: ["Foreign key fk_x_1 references gone, which doesn't exist."] }, orders], [key]), foreignKeysEnforced: false };
+    expect(reportCount(compare(saved, current))).toBe(0);
+  });
+
+  it("reports a rename as one table removed and one added, with no rename to confirm", () => {
+    const clients = { ...customers, oid: 3377699720527871, name: "clients" };
+    const saved = structure([customers, orders], [key]);
+    const current = structure([orders], []);
+    const report = compare(saved, current, [candidate(clients)]);
+    expect(report.removed.map((r) => [r.name, r.renamedTo])).toEqual([["customers", null]]);
+    expect(report.added.map((a) => a.name)).toEqual(["clients"]);
+    expect(resolveOids(saved, [candidate(orders), candidate(clients)])).toEqual([orders.oid]);
+  });
+
+  it("names a column's lost type plainly", () => {
+    const typed = { ...customers, columns: [column("id", "INTEGER"), column("note", "TEXT")] };
+    expect(compare(structure([customers]), structure([typed])).modified[0].changes).toEqual(["Column note: no type → TEXT"]);
+  });
+});

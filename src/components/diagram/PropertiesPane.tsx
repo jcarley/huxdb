@@ -1,9 +1,9 @@
 import { KeyRound, Link2, LoaderCircle } from "lucide-react";
-import { relationshipFacts, relationshipNotes } from "../../lib/diagramCardinality";
+import { connectionCheckNote, relationshipFacts, relationshipNotes } from "../../lib/diagramCardinality";
 import { ANNOTATION_FONT_SIZES, isAnnotationId } from "../../lib/diagramAnnotations";
 import { foreignKeyRule, matchLabel } from "../../lib/diagramFlow";
 import { foreignKeyKey, objectKind, objectLabel, tableKey } from "../../lib/diagramDrift";
-import { dependencyId } from "../../lib/diagramLayout";
+import { dependencyId, typeTail } from "../../lib/diagramLayout";
 import { EXPRESSION_NOTE, FUNCTION_NOTE, sourceLabel } from "../../lib/diagramTrace";
 import type { DiagramAnnotation, DiagramColor, DiagramForeignKey, DiagramOptions, DiagramTable } from "../../lib/types";
 import { useDiagrams } from "../../stores/diagram";
@@ -149,6 +149,11 @@ function TableProperties({ id, table, foreignKeys, showSchema }: { id: string; t
         {table.schema}, {routine ? kind : `${table.columns.length} ${table.columns.length === 1 ? "column" : "columns"}`}
       </p>
       {table.comment && <p className="mt-1 whitespace-pre-wrap">{table.comment}</p>}
+      {table.notes?.map((note) => (
+        <p key={note} className="mt-1 rounded bg-warning/20 px-1 text-xs">
+          {note}
+        </p>
+      ))}
       <ul className="mt-2 text-xs">
         {table.columns.map((c, i) => (
           <li key={i} className="flex items-center gap-1 py-0.5" title={c.comment ?? undefined}>
@@ -156,7 +161,7 @@ function TableProperties({ id, table, foreignKeys, showSchema }: { id: string; t
             <span className="min-w-0 truncate">
               {c.name}
               <span className="text-base-content/50">
-                : {c.dataType}
+                {typeTail(c)}
                 {c.notNull ? " NOT NULL" : ""}
               </span>
               {trace?.status === "ready" && <span className="block text-base-content/60">{sourceLabel(trace.columns.find((t) => t.column === c.name)?.source ?? null, showSchema)}</span>}
@@ -171,18 +176,20 @@ function TableProperties({ id, table, foreignKeys, showSchema }: { id: string; t
   );
 }
 
-function DependencyProperties({ view, source }: { view?: DiagramTable; source?: DiagramTable }) {
+/** `fromSql`: the line was read from the view's SQL (SQLite), not from the catalog's dependencies. */
+function DependencyProperties({ view, source, fromSql }: { view?: DiagramTable; source?: DiagramTable; fromSql: boolean }) {
   return (
     <div className="p-2 text-sm select-text">
       <h3 className="font-semibold">Dependency</h3>
       <p className="mt-2 text-xs break-words">
         {view ? objectLabel(view) : "?"} reads {source ? objectLabel(source) : "?"}
       </p>
+      {fromSql && <p className="mt-2 text-xs text-base-content/60">Read from the view&apos;s SQL: SQLite keeps no record of what a view reads.</p>}
     </div>
   );
 }
 
-function ForeignKeyProperties({ id, fk, child, parent }: { id: string; fk: DiagramForeignKey; child?: DiagramTable; parent?: DiagramTable }) {
+function ForeignKeyProperties({ id, fk, child, parent, enforced }: { id: string; fk: DiagramForeignKey; child?: DiagramTable; parent?: DiagramTable; enforced?: boolean }) {
   const rows: [string, string][] = [
     ["From", `${child?.name}(${fk.childColumns.join(", ")})`],
     ["To", `${parent?.name}(${fk.parentColumns.join(", ")})`],
@@ -194,7 +201,7 @@ function ForeignKeyProperties({ id, fk, child, parent }: { id: string; fk: Diagr
   return (
     <div className="p-2 text-sm select-text">
       <h3 className="font-semibold break-all">{fk.name}</h3>
-      <p className="text-xs text-base-content/60">Foreign key</p>
+      <p className="text-xs text-base-content/60">{fk.unnamed ? "Foreign key (unnamed in the database; huxdb named it)" : "Foreign key"}</p>
       <ul className="mt-2 text-xs">
         {relationshipFacts(fk, child?.name ?? "child", parent?.name ?? "parent").map((fact) => (
           <li key={fact}>{fact}</li>
@@ -212,6 +219,7 @@ function ForeignKeyProperties({ id, fk, child, parent }: { id: string; fk: Diagr
         {relationshipNotes(fk).map((note) => (
           <li key={note}>{note}</li>
         ))}
+        {enforced !== undefined && <li>{connectionCheckNote(enforced)}</li>}
       </ul>
       <LineColor id={id} fk={fk} />
     </div>
@@ -236,9 +244,9 @@ export function PropertiesPane({ id }: { id: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" aria-label="Properties">
       {fk ? (
-        <ForeignKeyProperties id={id} fk={fk} child={table(fk.childOid)} parent={table(fk.parentOid)} />
+        <ForeignKeyProperties id={id} fk={fk} child={table(fk.childOid)} parent={table(fk.parentOid)} enforced={structure.foreignKeysEnforced} />
       ) : dependency ? (
-        <DependencyProperties view={table(dependency.dependentOid)} source={table(dependency.sourceOid)} />
+        <DependencyProperties view={table(dependency.dependentOid)} source={table(dependency.sourceOid)} fromSql={structure.foreignKeysEnforced !== undefined} />
       ) : annotation ? (
         <AnnotationProperties id={id} annotation={annotation} />
       ) : selected ? (

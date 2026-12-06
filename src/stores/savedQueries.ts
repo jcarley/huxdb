@@ -3,7 +3,8 @@
 
 import { create } from "zustand";
 import * as api from "../lib/api";
-import { withoutSqlExtension } from "../lib/queryFiles";
+import { savedQueryTarget, withoutSqlExtension } from "../lib/queryFiles";
+import { capabilitiesOf, useConnections } from "./connections";
 import type { SavedQueryInfo } from "../lib/types";
 import { useQueryEditor } from "./queryEditor";
 import { useTabs } from "./tabs";
@@ -82,8 +83,14 @@ export const useSavedQueries = create<SavedQueriesState>((set, get) => {
       if (useTabs.getState().focusSource(connectionId, source)) return;
       try {
         const query = await api.loadSavedQuery(connectionId, id);
-        const database = query.database || useTabs.getState().defaultDatabase(connectionId);
-        useTabs.getState().openQuerySource({ connectionId, database, schema: query.schema }, query.name, source, query.sql, query.modifiedMs);
+        const connection = useConnections.getState().connections.find((c) => c.id === connectionId);
+        const { database, schema, notice } = savedQueryTarget(
+          connection,
+          capabilitiesOf(connectionId).schemaLevel,
+          query.database || useTabs.getState().defaultDatabase(connectionId),
+          query.schema,
+        );
+        useTabs.getState().openQuerySource({ connectionId, database, schema }, query.name, source, query.sql, query.modifiedMs, notice);
       } catch (err) {
         fail(err);
       }

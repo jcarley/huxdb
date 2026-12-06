@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeQuestion, formatSize, normalizeText, sameSource, withoutSqlExtension } from "./queryFiles";
+import { closeQuestion, formatSize, normalizeText, sameSource, savedQueryTarget, withoutSqlExtension } from "./queryFiles";
 
 describe("sameSource", () => {
   it("compares by kind and identity", () => {
@@ -49,3 +49,20 @@ describe("closeQuestion", () => {
     expect(closeQuestion("query", false, false)).toBe("commit");
   });
 });
+
+describe("savedQueryTarget", () => {
+  const sqlite = { attached: [{ alias: "Sales" }] };
+  it("keeps PostgreSQL's database and schema", () => {
+    expect(savedQueryTarget({ attached: [] }, true, "shop", "public")).toEqual({ database: "shop", schema: "public", notice: null });
+  });
+  it("keeps an alias that is still attached, as the profile spells it", () => {
+    expect(savedQueryTarget(sqlite, false, "sales", "sales")).toEqual({ database: "Sales", schema: "Sales", notice: null });
+    expect(savedQueryTarget(sqlite, false, "main", "")).toEqual({ database: "main", schema: "main", notice: null });
+  });
+  it("opens in main when the alias is gone, and says so", () => {
+    const target = savedQueryTarget(sqlite, false, "archive", "archive");
+    expect([target.database, target.schema]).toEqual(["main", "main"]);
+    expect(target.notice).toContain("archive");
+  });
+});
+

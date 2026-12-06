@@ -302,57 +302,9 @@ fn trigger_timing_event(sql: &str) -> (String, String) {
     (timing, event)
 }
 
-/// Words, quoted names (unquoted) and single punctuation characters, with
-/// comments and whitespace dropped. Enough for a statement's head.
+/// Each token's text, quotes removed. Enough for a statement's head.
 fn tokens(sql: &str) -> Vec<String> {
-    let chars: Vec<char> = sql.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c.is_whitespace() {
-            i += 1;
-        } else if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i += 2;
-        } else if matches!(c, '"' | '`' | '[' | '\'') {
-            let close = if c == '[' { ']' } else { c };
-            let mut text = String::new();
-            i += 1;
-            while i < chars.len() {
-                if chars[i] == close {
-                    // A doubled quote is one quote character, except in brackets.
-                    if close != ']' && chars.get(i + 1) == Some(&close) {
-                        text.push(close);
-                        i += 2;
-                        continue;
-                    }
-                    break;
-                }
-                text.push(chars[i]);
-                i += 1;
-            }
-            i += 1;
-            out.push(text);
-        } else if c.is_alphanumeric() || c == '_' || c == '$' {
-            let start = i;
-            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '$') {
-                i += 1;
-            }
-            out.push(chars[start..i].iter().collect());
-        } else {
-            out.push(c.to_string());
-            i += 1;
-        }
-    }
-    out
+    crate::sql_sqlite::lex(sql).into_iter().map(crate::sql_sqlite::Token::into_text).collect()
 }
 
 #[cfg(test)]

@@ -69,7 +69,7 @@ function columnChanges(before: DiagramTable, after: DiagramTable) {
   for (const c of after.columns) {
     const prev = old.get(c.name);
     if (!prev) continue;
-    if (prev.dataType !== c.dataType) changes.push(`Column ${c.name}: ${prev.dataType} → ${c.dataType}`);
+    if (prev.dataType !== c.dataType) changes.push(`Column ${c.name}: ${prev.dataType || "no type"} → ${c.dataType || "no type"}`);
     if (prev.notNull !== c.notNull) changes.push(`Column ${c.name}: ${c.notNull ? "now NOT NULL" : "no longer NOT NULL"}`);
   }
   const primaryKey = (t: DiagramTable) => t.columns.filter((c) => c.primaryKey).map((c) => c.name).join(", ");

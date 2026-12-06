@@ -48,7 +48,8 @@ interface QueryEditorState {
   editors: Record<string, QueryEditor>;
 
   /** `sql` is the text of a file being opened, which starts out saved. */
-  open: (tab: DesignerTab, sql?: string, stamp?: number | null) => void;
+  /** `notice` shows in the tab's banner, such as why it didn't open where it was saved. */
+  open: (tab: DesignerTab, sql?: string, stamp?: number | null, notice?: string | null) => void;
   dispose: (id: string) => void;
   setSql: (id: string, sql: string) => void;
   setContinueOnError: (id: string, value: boolean) => void;
@@ -125,11 +126,11 @@ export const useQueryEditor = create<QueryEditorState>((set, get) => {
   return {
     editors: {},
 
-    open: (tab, sql = "", stamp = null) =>
+    open: (tab, sql = "", stamp = null, notice = null) =>
       set((s) => ({
         editors: {
           ...s.editors,
-          [tab.id]: { tab, sql: normalizeText(sql), savedSql: normalizeText(sql), savedStamp: stamp, runId: null, progress: null, tx: "idle", continueOnError: false, outcomes: [], view: "messages", error: null, notice: null, catalogStale: false },
+          [tab.id]: { tab, sql: normalizeText(sql), savedSql: normalizeText(sql), savedStamp: stamp, runId: null, progress: null, tx: "idle", continueOnError: false, outcomes: [], view: "messages", error: null, notice, catalogStale: false },
         },
       })),
 

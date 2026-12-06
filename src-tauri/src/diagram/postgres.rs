@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use super::model::{ColumnOrigin, DiagramCandidate, DiagramColumn, DiagramDependency, DiagramForeignKey, DiagramObjectKind, DiagramStructure, DiagramTable, ViewColumnSource};
 use sqlx::{Column, Connection, Executor, PgPool, SqlSafeStr, Statement};
 use sqlx::postgres::types::Oid;
 
@@ -189,96 +189,6 @@ const RELATED_DEPENDENCIES: &str = edges!(
 UNION SELECT dependent FROM edges WHERE source = ANY ($1::int8[])"
 );
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiagramObjectKind {
-    Table,
-    View,
-    MaterializedView,
-    Function,
-    Procedure,
-}
-
-/// An object the picker can offer. A function's `oid` is negative, and `signature` tells
-/// overloads apart.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramCandidate {
-    pub oid: i64,
-    pub schema: String,
-    pub name: String,
-    pub kind: DiagramObjectKind,
-    pub signature: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramColumn {
-    pub name: String,
-    pub data_type: String,
-    pub not_null: bool,
-    pub primary_key: bool,
-    pub comment: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramTable {
-    pub oid: i64,
-    pub schema: String,
-    pub name: String,
-    pub kind: DiagramObjectKind,
-    pub signature: Option<String>,
-    pub comment: Option<String>,
-    pub columns: Vec<DiagramColumn>,
-}
-
-/// One constraint, one line: two foreign keys between a pair of tables are two of these.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramForeignKey {
-    pub oid: i64,
-    pub name: String,
-    pub child_oid: i64,
-    pub parent_oid: i64,
-    pub child_columns: Vec<String>,
-    pub parent_columns: Vec<String>,
-    /// The partition holding this key, when the line is drawn from its root.
-    pub child_partition: Option<String>,
-    /// The partition this key references, when the line is drawn to its root.
-    pub parent_partition: Option<String>,
-    /// `pg_constraint`'s codes: `s` simple, `f` full.
-    pub match_type: String,
-    /// `a` no action, `r` restrict, `c` cascade, `n` set null, `d` set default.
-    pub on_update: String,
-    pub on_delete: String,
-    /// A row of the child table must have a parent. False for a key held by a partition.
-    pub child_requires_parent: bool,
-    /// The unique index holding a parent to at most one child, if there is one.
-    pub unique_via: Option<String>,
-    /// False for `NOT VALID`: existing rows weren't checked.
-    pub validated: bool,
-    /// False for `NOT ENFORCED`: no row is checked. Always true before PostgreSQL 18.
-    pub enforced: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramStructure {
-    pub tables: Vec<DiagramTable>,
-    pub foreign_keys: Vec<DiagramForeignKey>,
-    pub dependencies: Vec<DiagramDependency>,
-}
-
-/// A line from a view, materialized view or function to something it reads or calls, both
-/// ids signed as elsewhere.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramDependency {
-    pub dependent_oid: i64,
-    pub source_oid: i64,
-}
-
 /// The origin of every distinct (relation, attribute number) pair the view's columns report. Attribute 0 is a whole-row
 /// reference, which names the relation only; a dropped or unknown attribute doesn't resolve.
 const ORIGINS: &str = "SELECT p.rel::int8, p.att, n.nspname::text, c.relname::text, a.attname::text
@@ -286,24 +196,6 @@ const ORIGINS: &str = "SELECT p.rel::int8, p.att, n.nspname::text, c.relname::te
     JOIN pg_class c ON c.oid = p.rel JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = p.att AND NOT a.attisdropped
     WHERE p.att = 0 OR a.attname IS NOT NULL";
-
-/// Where one of a view's output columns comes from, when it is a plain column of a table or
-/// another view. `column: None` is a whole-row reference.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ColumnOrigin {
-    pub schema: String,
-    pub relation: String,
-    pub column: Option<String>,
-}
-
-/// `source` is None for anything computed, a union, or a column that couldn't be resolved.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewColumnSource {
-    pub column: String,
-    pub source: Option<ColumnOrigin>,
-}
 
 type OriginNames = HashMap<(u32, i16), (String, String, Option<String>)>;
 
@@ -483,6 +375,7 @@ fn function_tables(functions: Vec<FunctionRow>, arguments: Vec<ArgumentRow>) -> 
             signature: Some(signature),
             comment,
             columns: function_rows(by_function.remove(&oid).unwrap_or_default(), result),
+            notes: Vec::new(),
         })
         .collect()
 }
@@ -496,7 +389,7 @@ fn assemble(tables: Vec<TableRow>, columns: Vec<ColumnRow>, primary_keys: Vec<Pr
     }
     let tables = tables
         .into_iter()
-        .map(|(oid, schema, name, comment, relkind)| DiagramTable { oid, schema, name, kind: relation_kind(&relkind), signature: None, comment, columns: by_table.remove(&oid).unwrap_or_default() })
+        .map(|(oid, schema, name, comment, relkind)| DiagramTable { oid, schema, name, kind: relation_kind(&relkind), signature: None, comment, columns: by_table.remove(&oid).unwrap_or_default(), notes: Vec::new() })
         .collect();
     let foreign_keys = foreign_keys
         .into_iter()
@@ -517,10 +410,11 @@ fn assemble(tables: Vec<TableRow>, columns: Vec<ColumnRow>, primary_keys: Vec<Pr
                 unique_via,
                 validated,
                 enforced,
+                unnamed: false,
             },
         )
         .collect();
-    DiagramStructure { tables, foreign_keys, dependencies: Vec::new() }
+    DiagramStructure { tables, foreign_keys, dependencies: Vec::new(), foreign_keys_enforced: None }
 }
 
 #[cfg(test)]

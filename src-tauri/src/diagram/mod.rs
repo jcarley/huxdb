@@ -3,10 +3,12 @@
 //! `src/stores/savedDiagrams.ts`.
 
 pub mod export;
+pub mod model;
 mod postgres;
+mod sqlite;
 pub mod store;
 
-use postgres::{DiagramCandidate, DiagramStructure, ViewColumnSource};
+use model::{DiagramCandidate, DiagramStructure, ViewColumnSource};
 use store::{DiagramContent, DiagramInfo, DiagramStore, DiagramSummary, SavedDiagram};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -32,7 +34,7 @@ pub async fn diagram_candidates(
 ) -> Result<Vec<DiagramCandidate>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::list_candidates(&pool).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::list_candidates(&pool).await,
     }
 }
 
@@ -47,7 +49,7 @@ pub async fn diagram_structure(
 ) -> Result<DiagramStructure, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::load_structure(&pool, &oids).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::load_structure(&pool, &oids).await,
     }
 }
 
@@ -62,7 +64,7 @@ pub async fn diagram_related(
 ) -> Result<Vec<i64>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::related_tables(&pool, &oids).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::related_tables(&pool, &oids).await,
     }
 }
 
@@ -78,7 +80,7 @@ pub async fn diagram_view_sources(
 ) -> Result<Vec<ViewColumnSource>, String> {
     match db_for(&store, &sessions, &connection_id, Some(&database))? {
         Db::Pg(pool) => postgres::view_sources(&pool, oid).await,
-        Db::Sqlite(_) => Err(crate::db::not_yet()),
+        Db::Sqlite(pool) => sqlite::view_sources(&pool, oid).await,
     }
 }
 

@@ -4,7 +4,7 @@ import { Info, KeyRound, Link2 } from "lucide-react";
 import { memo, useMemo } from "react";
 import { DIAGRAM_FONT } from "../../lib/diagramBrowser";
 import type { TableNode } from "../../lib/diagramFlow";
-import { headerHeight, isCapped, MAX_ROWS, rowHeight, rowSuffix } from "../../lib/diagramLayout";
+import { headerHeight, isCapped, MAX_ROWS, rowHeight, rowSuffix, typeTail } from "../../lib/diagramLayout";
 import type { DiagramObjectKind } from "../../lib/types";
 import { useDiagrams } from "../../stores/diagram";
 import { objectKind, objectLabel, tableKey } from "../../lib/diagramDrift";
@@ -87,13 +87,13 @@ export const TableBox = memo(function TableBox({ data, width, height }: NodeProp
                 key={index}
                 className={`flex items-center gap-1 px-2 whitespace-nowrap ${highlighted.includes(`\u0000${column.name}\u0000`) ? "bg-primary/20" : ""}`}
                 style={{ height: row }}
-                title={`${column.name}: ${column.dataType}${suffix}`}
+                title={`${column.name}${typeTail(column)}${suffix}`}
               >
                 {column.primaryKey ? <KeyRound className="shrink-0 text-warning" style={icon} /> : foreignKeyColumns.has(column.name) ? <Link2 className="shrink-0 text-base-content/40" style={icon} /> : <span className="shrink-0" style={{ width: options.fontSize }} />}
                 <span className="truncate">
                   {column.name}
                   <span className="text-base-content/50">
-                    : {column.dataType}
+                    {typeTail(column)}
                     {suffix}
                   </span>
                 </span>

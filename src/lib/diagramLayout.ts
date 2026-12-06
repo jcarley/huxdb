@@ -49,6 +49,9 @@ const showsComment = (table: DiagramTable, options: DiagramOptions) => options.s
 export const rowsTop = (table: DiagramTable, options: DiagramOptions) => headerHeight(options) + (showsComment(table, options) ? rowHeight(options) : 0);
 
 /** What follows a column's type in its row. */
+/** `: type` after a column's name; nothing for a column with no declared type (SQLite). */
+export const typeTail = (column: { dataType: string }) => (column.dataType ? `: ${column.dataType}` : "");
+
 export function rowSuffix(column: DiagramColumn, options: DiagramOptions) {
   const notNull = options.showNotNull && column.notNull ? " NOT NULL" : "";
   const comment = options.showFieldComments && column.comment ? `  ${column.comment}` : "";
@@ -94,7 +97,7 @@ export function tableBox(table: DiagramTable, measure: Measure, options = DEFAUL
   // A view has an icon before its name, and a function or procedure also has an info icon, each an icon and a gap wide.
   const icons = table.kind === "function" || table.kind === "procedure" ? 3 : table.kind && table.kind !== "table" ? 1.5 : 0;
   let width = measure(title, true, fontSize) + (capped ? 90 * scale : 40) + fontSize * icons;
-  for (const c of table.columns) width = Math.max(width, measure(`${c.name}: ${c.dataType}${rowSuffix(c, options)}`, false, fontSize) + 44 * scale);
+  for (const c of table.columns) width = Math.max(width, measure(`${c.name}${typeTail(c)}${rowSuffix(c, options)}`, false, fontSize) + 44 * scale);
   return {
     width: Math.ceil(Math.min(width + (capped ? SCROLLBAR : 0), MAX_WIDTH)),
     // The border: 1px a side, 2px for a materialized view.

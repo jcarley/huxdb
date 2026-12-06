@@ -67,8 +67,8 @@ const POSTGRES: EngineCapabilities = {
 /** STRICT tables' types first, then the affinity names other tools write. */
 export const SQLITE_TYPES: readonly string[] = ["INTEGER", "TEXT", "REAL", "BLOB", "ANY", "INT", "NUMERIC", "BOOLEAN", "DATE", "DATETIME", "VARCHAR"];
 
-// The designers and the query editor aren't built for SQLite until its later
-// phases; their tabs and sections here are what those phases plan.
+// The designers aren't built for SQLite until its later phases; their tabs and
+// sections here are what those phases plan.
 const SQLITE: EngineCapabilities = {
   label: "SQLite",
   schemaLevel: false,
@@ -76,8 +76,8 @@ const SQLITE: EngineCapabilities = {
   treeGroups: ["tables", "views", "indexes", "triggers"],
   tableColumns: ["rows", "kind", "systemTable"],
   viewColumns: ["systemView"],
-  // The rest come with their SQLite phases (4 to 7).
-  tabKinds: ["data", "query"],
+  // The designers come with their SQLite phases (5 to 7).
+  tabKinds: ["data", "query", "diagram"],
   stopRollsBackWrites: true,
   textMatchNote: "Ignores case for ASCII letters only (A–Z), as SQLite's LIKE does.",
   countsRows: true,

@@ -16,6 +16,12 @@ export type ChildEnd = "zero-or-one" | "zero-or-many";
 /** How a line is drawn. Its marks describe the declared rule either way. */
 export type LineKind = "plain" | "unchecked" | "partition";
 
+/** SQLite checks foreign keys per connection, not per key. */
+export const connectionCheckNote = (enforced: boolean) =>
+  enforced
+    ? "SQLite checks this key on connections that turn foreign keys on, as this one does (Enforce foreign keys)."
+    : "Not checked here: this connection's Enforce foreign keys is off, and SQLite checks keys per connection.";
+
 export const parentEnd = (fk: DiagramForeignKey): ParentEnd => (fk.childRequiresParent ? "one" : "zero-or-one");
 export const childEnd = (fk: DiagramForeignKey): ChildEnd => (fk.uniqueVia ? "zero-or-one" : "zero-or-many");
 
