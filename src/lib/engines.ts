@@ -41,6 +41,9 @@ export interface TableDesignerRules {
   triggerBody: boolean;
   /** Names compare ignoring ASCII case. */
   ignoreCase: boolean;
+  /** Fields can be inserted and reordered on an existing table, and its options changed,
+   * because the change rebuilds the table (SQLite); PostgreSQL can't reorder columns. */
+  rebuilds: boolean;
   /** Grid columns hidden per object tab, by column id. */
   hiddenColumns: Partial<Record<ObjectKind, readonly string[]>>;
 }
@@ -100,6 +103,7 @@ const POSTGRES: EngineCapabilities = {
     refKeyByDefault: false,
     triggerBody: false,
     ignoreCase: false,
+    rebuilds: false,
     hiddenColumns: { triggers: ["body"] },
   },
   viewDesignerSections: ["definition", "advanced", "comment", "sql"],
@@ -134,6 +138,7 @@ const SQLITE: EngineCapabilities = {
     refKeyByDefault: true,
     triggerBody: true,
     ignoreCase: true,
+    rebuilds: true,
     hiddenColumns: {
       indexes: ["method", "comment"],
       foreignKeys: ["refSchema", "comment"],

@@ -31,7 +31,7 @@ function Row({ label, htmlFor, error, note, children }: { label: string; htmlFor
 
 const REWRITE_NOTE = "Changing this on an existing table rewrites it and locks it while that runs.";
 
-const REBUILD_NOTE = "Set when the table is created. Changing it needs the table rebuilt, which huxdb can't do yet.";
+const REBUILD_NOTE = "Changing this on an existing table rebuilds it: SQL Preview shows the steps.";
 
 /** SQLite's Options tab: WITHOUT ROWID and STRICT, and what the design doesn't hold. */
 export function SqliteOptionsForm({ id }: { id: string }) {
@@ -48,7 +48,6 @@ export function SqliteOptionsForm({ id }: { id: string }) {
         type="checkbox"
         className="checkbox checkbox-sm mt-1"
         checked={options[key]}
-        disabled={!isNew}
         onChange={(e) => setOptions(id, { [key]: e.target.checked })}
       />
     </Row>
@@ -65,7 +64,9 @@ export function SqliteOptionsForm({ id }: { id: string }) {
                 <li key={u}>{u}</li>
               ))}
             </ul>
-            <span className="text-xs text-base-content/50">The table keeps these; the designer doesn't edit them.</span>
+            <span className="text-xs text-base-content/50">
+              The table keeps these; the designer doesn't edit them, and won't save a change that rebuilds the table, which would lose them.
+            </span>
           </Row>
         )}
       </div>

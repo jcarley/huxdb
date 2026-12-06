@@ -41,6 +41,8 @@ describe("capabilities", () => {
     expect(sqlite.countsRows).toBe(true);
     expect(sqlite.tabKinds).toEqual(["table", "view", "data", "query", "diagram"]);
     expect(sqlite.tableDesigner.triggerBody).toBe(true);
+    expect(sqlite.tableDesigner.rebuilds).toBe(true);
+    expect(capabilities("postgres").tableDesigner.rebuilds).toBe(false);
     expect(sqlite.tableDesigner.hiddenColumns.triggers).toContain("function");
     expect(capabilities("postgres").tableDesigner.hiddenColumns.triggers).toEqual(["body"]);
     expect(sqlite.stopRollsBackWrites).toBe(true);

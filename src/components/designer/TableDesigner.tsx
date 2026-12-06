@@ -76,6 +76,8 @@ export function TableDesigner({ id }: { id: string }) {
   const setSubTab = (tab: DesignerTabName) => store.setSubTab(id, tab);
   const readOnly = designer.edited.readOnly;
   const isNew = designer.original === null;
+  // PostgreSQL can't reorder an existing table's columns; SQLite rebuilds the table.
+  const reorders = isNew || capabilities.tableDesigner.rebuilds;
   const hasRow = designer.selectedRow !== null;
   const lastRow = designer.edited.columns.length - 1;
   const ObjectGrid = isObjectTab(subTab) ? OBJECT_GRIDS[subTab] : null;
@@ -105,10 +107,10 @@ export function TableDesigner({ id }: { id: string }) {
           <>
             <div className="divider divider-horizontal mx-1 my-1" />
             <ToolButton icon={Plus} label="Add Field" onClick={() => store.addColumn(id)} />
-            {isNew && <ToolButton icon={ListPlus} label="Insert Field" onClick={() => store.insertColumn(id)} />}
+            {reorders && <ToolButton icon={ListPlus} label="Insert Field" onClick={() => store.insertColumn(id)} />}
             <ToolButton icon={Trash2} label="Delete Field" disabled={!hasRow} onClick={() => store.deleteColumn(id)} />
             <ToolButton icon={KeyRound} label="Primary Key" disabled={!hasRow} onClick={() => store.toggleKey(id)} />
-            {isNew && (
+            {reorders && (
               <>
                 <ToolButton icon={ArrowUp} label="Move Up" disabled={!hasRow || designer.selectedRow === 0} onClick={() => store.moveColumn(id, -1)} />
                 <ToolButton icon={ArrowDown} label="Move Down" disabled={!hasRow || designer.selectedRow === lastRow} onClick={() => store.moveColumn(id, 1)} />

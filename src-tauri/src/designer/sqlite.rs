@@ -25,17 +25,10 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// SQL Preview's text: the statements, or a comment listing what needs a rebuild.
+    /// SQL Preview's text: what Save runs, a rebuild with comments where the database
+    /// decides what happens.
     pub fn preview(self) -> Vec<String> {
-        if self.rebuild.is_empty() {
-            return self.statements;
-        }
-        let mut text = String::from("-- These changes need the table rebuilt, which huxdb can't do yet:");
-        for reason in &self.rebuild {
-            text.push_str("\n--   ");
-            text.push_str(reason);
-        }
-        vec![text]
+        self.statements
     }
 }
 
@@ -86,7 +79,7 @@ pub async fn load_table_design(pool: &SqlitePool, schema: &str, table: &str) -> 
     load_on(&mut conn, schema, table).await
 }
 
-async fn load_on(conn: &mut SqliteConnection, schema: &str, table: &str) -> Result<TableDesign, String> {
+pub(super) async fn load_on(conn: &mut SqliteConnection, schema: &str, table: &str) -> Result<TableDesign, String> {
     let found: Option<(String, String)> = sqlx::query_as("SELECT name, type FROM pragma_table_list WHERE schema = ?1 AND name = ?2 COLLATE NOCASE")
         .bind(schema)
         .bind(table)
@@ -288,7 +281,7 @@ pub fn validate(design: &TableDesign) -> Result<(), String> {
     Ok(())
 }
 
-fn key_columns(design: &TableDesign) -> usize {
+pub(super) fn key_columns(design: &TableDesign) -> usize {
     design.columns.iter().filter(|c| c.key_order.is_some()).count()
 }
 
@@ -428,7 +421,7 @@ pub fn create_table_sql(design: &TableDesign) -> String {
 
 /// `CREATE INDEX`: a key naming one of the table's fields is quoted, any other is an
 /// expression in parentheses.
-fn create_index_sql(design: &TableDesign, x: &IndexDesign) -> String {
+pub(super) fn create_index_sql(design: &TableDesign, x: &IndexDesign) -> String {
     let keys: Vec<String> = x
         .columns
         .iter()
@@ -456,7 +449,7 @@ fn create_index_sql(design: &TableDesign, x: &IndexDesign) -> String {
 
 /// `CREATE TRIGGER`, named in the table's database: unqualified, SQLite would look for
 /// the table in `main`.
-fn create_trigger_sql(design: &TableDesign, t: &TriggerDesign) -> String {
+pub(super) fn create_trigger_sql(design: &TableDesign, t: &TriggerDesign) -> String {
     if let Some(definition) = &t.definition {
         return qualify_trigger(definition, &design.schema);
     }
@@ -487,7 +480,7 @@ fn create_trigger_sql(design: &TableDesign, t: &TriggerDesign) -> String {
 
 /// How the edit renamed the original's fields: original name → new name. Dropped
 /// fields aren't in it.
-fn renames(original: &TableDesign, edited: &TableDesign) -> HashMap<String, String> {
+pub(super) fn renames(original: &TableDesign, edited: &TableDesign) -> HashMap<String, String> {
     edited
         .columns
         .iter()
@@ -497,7 +490,7 @@ fn renames(original: &TableDesign, edited: &TableDesign) -> HashMap<String, Stri
 
 /// The original's objects with the edit's field renames applied, so an object the edit
 /// didn't touch compares equal.
-fn renamed(original: &TableDesign, map: &HashMap<String, String>) -> TableDesign {
+pub(super) fn renamed(original: &TableDesign, map: &HashMap<String, String>) -> TableDesign {
     let name = |n: &String| map.get(n).cloned().unwrap_or_else(|| n.clone());
     let names = |list: &[String]| list.iter().map(name).collect::<Vec<_>>();
     let mut o = original.clone();
@@ -523,11 +516,11 @@ fn renamed(original: &TableDesign, map: &HashMap<String, String>) -> TableDesign
 }
 
 /// What the designer doesn't hold for SQLite, cleared so it can't tell two designs apart.
-fn comparable_index(x: &IndexDesign) -> IndexDesign {
+pub(super) fn comparable_index(x: &IndexDesign) -> IndexDesign {
     IndexDesign { original_name: None, comment: None, method: String::new(), ..x.clone() }
 }
 
-fn comparable_trigger(t: &TriggerDesign) -> TriggerDesign {
+pub(super) fn comparable_trigger(t: &TriggerDesign) -> TriggerDesign {
     TriggerDesign { original_name: None, comment: None, enabled: Default::default(), ..t.clone() }
 }
 
@@ -688,7 +681,17 @@ pub fn generate_table_ddl(original: Option<&TableDesign>, edited: &TableDesign) 
     statements.extend(create_indexes);
     statements.extend(create_triggers);
 
-    if statements.is_empty() && rebuild.is_empty() && comparable(original) != comparable(edited) {
+    if !rebuild.is_empty() {
+        if !original.unmodeled.is_empty() {
+            return Err(format!(
+                "These changes need the table rebuilt, which would lose what the designer doesn't hold:\n{}",
+                original.unmodeled.join("\n")
+            ));
+        }
+        let statements = super::sqlite_rebuild::preview(original, edited, &rebuild);
+        return Ok(Plan { statements, rebuild });
+    }
+    if statements.is_empty() && comparable(original) != comparable(edited) {
         // Every difference must become a statement or a rebuild; this one became neither.
         return Err("huxdb can't tell how to save this change.".into());
     }
@@ -710,7 +713,7 @@ fn comparable(design: &TableDesign) -> TableDesign {
 
 /// The table's triggers that don't compile now, with the reason. A trigger compiles only
 /// when a statement that fires it is prepared, so one is prepared, never run.
-async fn broken_triggers(conn: &mut SqliteConnection, design: &TableDesign, names: &[String]) -> Result<Vec<String>, String> {
+pub(super) async fn broken_triggers(conn: &mut SqliteConnection, design: &TableDesign, names: &[String]) -> Result<Vec<String>, String> {
     let target = qualified(&design.schema, &design.name);
     let mut broken = Vec::new();
     for name in names {
@@ -744,8 +747,8 @@ pub async fn save_table_design(pool: &SqlitePool, original: Option<&TableDesign>
         return Err(reason.clone());
     }
     let plan = generate_table_ddl(original, edited)?;
-    if !plan.rebuild.is_empty() {
-        return Err(format!("These changes need the table rebuilt, which huxdb can't do yet:\n{}", plan.rebuild.join("\n")));
+    if let Some(original) = original.filter(|_| !plan.rebuild.is_empty()) {
+        return super::sqlite_rebuild::rebuild(pool, original, edited).await;
     }
     let name = original.map_or(&edited.name, |o| &o.name).clone();
     // Triggers created by this save, which SQLite doesn't check when it creates them.
@@ -757,19 +760,35 @@ pub async fn save_table_design(pool: &SqlitePool, original: Option<&TableDesign>
         .collect();
     let mut conn = pool.acquire().await.map_err(err)?;
     begin_immediate(&mut conn).await?;
-    let result = run_plan(&mut conn, &plan.statements, edited, &created).await;
+    let result = run_plan(&mut conn, &plan.statements, edited, original.map(|o| o.name.as_str()), &created).await;
     end_write(&mut conn, result).await?;
     load_on(&mut conn, &edited.schema, &name).await
 }
 
-async fn run_plan(conn: &mut PoolConnection<Sqlite>, statements: &[String], edited: &TableDesign, created: &[String]) -> Result<(), String> {
+async fn run_plan(conn: &mut PoolConnection<Sqlite>, statements: &[String], edited: &TableDesign, existing: Option<&str>, created: &[String]) -> Result<(), String> {
+    // Views and other tables' triggers that read the table: DROP COLUMN doesn't check a
+    // trigger that writes the dropped field, so they are checked after the change.
+    let (dependents, broken_before) = match existing {
+        Some(table) => {
+            let dependents = super::sqlite_rebuild::dependents(conn, &edited.schema, table).await?;
+            let before = super::sqlite_rebuild::broken_names(conn, &edited.schema, &dependents).await?;
+            (dependents, before)
+        }
+        None => Default::default(),
+    };
     for statement in statements {
         sqlx::raw_sql(AssertSqlSafe(statement.as_str()))
             .execute(&mut **conn)
             .await
             .map_err(|e| format!("{}\n\nFailed statement:\n{statement}", err(e)))?;
     }
-    let broken = broken_triggers(conn, edited, created).await?;
+    let mut broken = broken_triggers(conn, edited, created).await?;
+    let all: Vec<_> = dependents.iter().collect();
+    for (name, kind, e) in super::sqlite_rebuild::broken_dependents(conn, &edited.schema, &all).await? {
+        if !broken_before.contains(&name) {
+            broken.push(format!("{kind} \"{name}\" wouldn't work after the change: {e}"));
+        }
+    }
     if broken.is_empty() { Ok(()) } else { Err(broken.join("\n")) }
 }
 
@@ -962,11 +981,11 @@ mod tests {
         assert_eq!(unchanged, Plan::default());
     }
 
-    #[test]
-    fn every_other_change_needs_a_rebuild() {
-        let original = as_loaded(new_table().normalized_sqlite());
-        type Change = Box<dyn Fn(&mut TableDesign)>;
-        let cases: Vec<(&str, Change)> = vec![
+    type Change = Box<dyn Fn(&mut TableDesign)>;
+
+    /// Each change only a rebuild can make, with words of the reason it's given.
+    fn rebuild_cases() -> Vec<(&'static str, Change)> {
+        vec![
             ("type", Box::new(|d| d.columns[1].data_type = "BLOB".into())),
             ("type", Box::new(|d| d.columns[2].length = Some(12))),
             ("Not Null", Box::new(|d| d.columns[1].not_null = false)),
@@ -986,13 +1005,53 @@ mod tests {
             ("without a default", Box::new(|d| d.columns.push(ColumnDesign { not_null: true, ..column("k", "TEXT") }))),
             ("isn't a constant", Box::new(|d| d.columns.push(ColumnDesign { default: Some("CURRENT_TIME".into()), ..column("k", "TEXT") }))),
             ("stored generated", Box::new(|d| d.columns.push(ColumnDesign { generated: Some("1".into()), generated_stored: true, ..column("k", "TEXT") }))),
-        ];
-        for (what, change) in cases {
+        ]
+    }
+
+    #[test]
+    fn every_other_change_needs_a_rebuild() {
+        let original = as_loaded(new_table().normalized_sqlite());
+        for (what, change) in rebuild_cases() {
             let mut edited = original.clone();
             change(&mut edited);
             let plan = generate_table_ddl(Some(&original), &edited.normalized_sqlite()).unwrap();
             assert!(plan.rebuild.iter().any(|r| r.contains(what)), "{what}: {:?}", plan.rebuild);
-            assert!(plan.clone_preview()[0].starts_with("-- These changes need the table rebuilt"));
+            assert!(plan.clone_preview()[0].starts_with("-- Rebuilds the table"), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn every_rebuild_saves_as_designed_and_keeps_the_rows() {
+        for (what, change) in rebuild_cases() {
+            let (_dir, pool) = pool().await;
+            let original = save_table_design(&pool, None, &new_table().normalized_sqlite()).await.unwrap();
+            sqlx::raw_sql("INSERT INTO item (name, price, parent) VALUES ('a', 1, NULL), ('b', 2, 1)").execute(&pool).await.unwrap();
+            let before: Vec<String> = sqlx::query_scalar("SELECT id || name || price || ifnull(parent, '-') FROM item ORDER BY id").fetch_all(&pool).await.unwrap();
+            let mut edited = original.clone();
+            change(&mut edited);
+            let edited = edited.normalized_sqlite();
+            if validate(&edited).is_err() {
+                continue; // the designer wouldn't send it (a STRICT table's types)
+            }
+            let saved = match save_table_design(&pool, Some(&original), &edited).await {
+                Ok(saved) => saved,
+                // A NOT NULL field with no default can't be added over rows.
+                Err(e) if what == "without a default" => {
+                    assert!(e.contains("NOT NULL constraint failed: item.k"), "{e}");
+                    continue;
+                }
+                // The self-reference names `id`, which is no longer unique on its own.
+                Err(e) if what == "primary key" => {
+                    assert!(e.contains("foreign key mismatch") && e.contains("Nothing was changed"), "{e}");
+                    continue;
+                }
+                Err(e) => panic!("{what}: {e}"),
+            };
+            // The reloaded table is the design: nothing is left to change.
+            let left = generate_table_ddl(Some(&saved.normalized_sqlite()), &as_loaded(edited)).unwrap();
+            assert_eq!(left, Plan::default(), "{what}");
+            let after: Vec<String> = sqlx::query_scalar("SELECT id || name || price || ifnull(parent, '-') FROM item ORDER BY id").fetch_all(&pool).await.unwrap();
+            assert_eq!(after, before, "{what}");
         }
     }
 
@@ -1061,10 +1120,12 @@ mod tests {
         edited.columns.push(column("extra", "TEXT"));
         let e = save_table_design(&pool, Some(&original.clone().normalized_sqlite()), &edited.normalized_sqlite()).await.unwrap_err();
         assert!(e.contains("Trigger \"item_touch\" doesn't work: no such column: nope"), "{e}");
+        // A rebuild with a broken trigger is undone too.
         let mut edited = original.clone();
         edited.columns[1].data_type = "BLOB".into();
+        edited.triggers[0].body = Some("UPDATE item SET nope = 1;".into());
         let e = save_table_design(&pool, Some(&original.clone().normalized_sqlite()), &edited.normalized_sqlite()).await.unwrap_err();
-        assert!(e.contains("rebuilt"), "{e}");
+        assert!(e.contains("Trigger \"item_touch\" doesn't work: no such column: nope"), "{e}");
         let after: Vec<String> = sqlx::query_scalar("SELECT sql FROM sqlite_schema ORDER BY name").fetch_all(&pool).await.unwrap();
         assert_eq!(before, after);
     }

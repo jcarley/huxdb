@@ -96,11 +96,12 @@ fn column_list_sql(text: &str) -> String {
         .join(", ")
 }
 
-/// A trigger's text with its name qualified by `schema`: run unqualified, `CREATE TRIGGER
-/// … ON v` looks for `v` in `main`, and SQLite stores the text without the schema.
+/// A trigger's or view's text with its name qualified by `schema`: run unqualified,
+/// `CREATE TRIGGER … ON v` looks for `v` in `main`, and SQLite stores the text without the
+/// schema.
 pub(crate) fn qualify_trigger(sql: &str, schema: &str) -> String {
     let spans = lex_spans(sql);
-    let Some(mut j) = spans.iter().position(|(t, _)| t.is("TRIGGER")).map(|i| i + 1) else { return sql.to_string() };
+    let Some(mut j) = spans.iter().position(|(t, _)| t.is("TRIGGER") || t.is("VIEW")).map(|i| i + 1) else { return sql.to_string() };
     if spans.get(j).is_some_and(|(t, _)| t.is("IF")) {
         j += 3;
     }
@@ -220,7 +221,7 @@ async fn broken_views(conn: &mut SqliteConnection, schema: &str, except: &str) -
 /// The view's triggers that don't compile now, with the reason. SQLite checks a trigger only
 /// when a statement that fires it is prepared, so one is prepared for each trigger's event,
 /// changing nothing (`WHERE 0`) and never run.
-async fn broken_triggers(conn: &mut SqliteConnection, schema: &str, view: &str) -> Result<HashMap<String, String>, String> {
+pub(crate) async fn broken_triggers(conn: &mut SqliteConnection, schema: &str, view: &str) -> Result<HashMap<String, String>, String> {
     let sql = format!("SELECT name, sql FROM {}.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE AND sql IS NOT NULL", quote_ident(schema));
     let triggers: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(sql)).bind(view).fetch_all(&mut *conn).await.map_err(err)?;
     let target = qualified(schema, view);
@@ -444,6 +445,7 @@ mod tests {
             "CREATE TRIGGER IF NOT EXISTS \"other\".v_ins INSTEAD OF INSERT ON v BEGIN SELECT 1; END"
         );
         assert_eq!(qualify_trigger("CREATE TRIGGER o.t INSTEAD OF DELETE ON v BEGIN SELECT 1; END", "main"), "CREATE TRIGGER o.t INSTEAD OF DELETE ON v BEGIN SELECT 1; END");
+        assert_eq!(qualify_trigger("CREATE VIEW v AS SELECT 1", "other"), "CREATE VIEW \"other\".v AS SELECT 1");
     }
 
     #[test]

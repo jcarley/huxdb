@@ -8,6 +8,7 @@ mod view;
 mod view_postgres;
 mod sqlite;
 mod sqlite_create;
+mod sqlite_rebuild;
 mod view_sqlite;
 
 use model::TableDesign;
